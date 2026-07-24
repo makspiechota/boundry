@@ -119,6 +119,31 @@ export function newlyAddedModules(base: BoundaryModel, head: BoundaryModel): Mod
 }
 
 /**
+ * Edges allowed at `base` but no longer at `head` — a dependency that was
+ * *removed*. A `#proposal-delete` edge stays in the model's allow-list (a pending
+ * deletion changes nothing until approved), so it is still present at `head` and
+ * never appears here. This delta is therefore exactly the set of edges deleted
+ * *without* going through a `#proposal-delete` proposal — silent removals, the
+ * mirror of {@link newlyAllowedEdges}.
+ */
+export function removedEdges(base: BoundaryModel, head: BoundaryModel): AllowedEdge[] {
+  const allowedAtHead = new Set(head.allowed.map(edgeKey));
+  return base.allowed.filter((edge) => !allowedAtHead.has(edgeKey(edge)));
+}
+
+/**
+ * Modules present at `base` but no longer at `head` — a box that was *removed*. A
+ * `#proposal-delete` box stays a module until approved, so it is still present at
+ * `head`; only a box deleted outright appears here. The mirror of
+ * {@link newlyAddedModules}, and — unlike a new box, which grants nothing — a
+ * removed box drops enforcement of its folder, so it must go through a proposal.
+ */
+export function removedModules(base: BoundaryModel, head: BoundaryModel): Module[] {
+  const atHead = new Set(head.modules.map((m) => m.id));
+  return base.modules.filter((m) => !atHead.has(m.id));
+}
+
+/**
  * The accepted state, written as a canonical string — the lock. `approve` records
  * it so change detection has a baseline it OWNS, rather than trusting whatever git
  * happens to hold. Deterministic: fields and lists are sorted, so the same model

@@ -227,16 +227,17 @@ deterministically, by splicing the LikeC4 CST. No model call, no reformatting:
 source-preserving, idempotent, byte-exact.
 
 ```bash
-boundry verify  --arch arch   # any edge granted without a marker, vs the lock?
+boundry verify  --arch arch   # any change vs the lock that skipped a marker?
 boundry approve --arch arch   # HUMAN ONLY: strip markers = approve, update the lock
 ```
 
-`verify` compares the working diagram against the accepted **`boundry.lock`** and
-rejects edges that appeared *without* going through a proposal. Because proposals
-are excluded from the allow-list, the newly-allowed set is exactly the set of
-self-approvals — no diff engine required. `approve` runs the same gate first, so
-it won't launder a self-granted edge into an approved one; then it enacts the
-proposals and records the new accepted state to the lock.
+`verify` is the **parity gate**: it compares the working diagram against the
+accepted **`boundry.lock`** and rejects anything that changed *without* a marker —
+an addition without `#proposed` (a self-grant) or a removal without
+`#proposal-delete` (a silent deletion). `check` runs this gate before it enforces,
+so the diagram can never silently disagree with the lock. `approve` runs it too,
+so it won't accept un-annotated drift; then it enacts the markers and records the
+new accepted state to the lock.
 
 The baseline is the lock, not a git ref: it's the state Boundry *owns*, so
 "accepted" never collapses into merely "committed". (One consequence, by design:
@@ -266,22 +267,25 @@ and they'll follow this protocol.
 
 ### Catching drift — `annotate` (prototype)
 
-`verify` catches a self-grant and fails; `annotate` is the other half — it
-*rewrites* the same drift into a reviewable proposal. Both read the same baseline,
-the accepted **`boundry.lock`** that `approve` records beside the diagram, so they
-can never disagree about what "accepted" means.
+`verify` catches drift and fails; `annotate` is the other half — it *rewrites* the
+same drift into a reviewable proposal. Both read the same baseline, the accepted
+**`boundry.lock`** that `approve` records beside the diagram, so they can never
+disagree about what "accepted" means.
 
 ```bash
 boundry approve  --arch arch          # enact proposals AND write boundry.lock
-boundry annotate --arch arch          # rewrite undeclared additions as #proposed
+boundry annotate --arch arch          # stage drift as #proposed / #proposal-delete
 ```
 
-`annotate` finds every edge or box that drifted past the lock without a marker —
-a self-grant — and rewrites it in place as a `#proposed` proposal. That's not
-cosmetic: a `#proposed` edge leaves the allow-list, so the silent grant becomes a
-red-again check and a highlighted box on the diagram, awaiting a real approval. It
-handles additions only; a removal is reported, not re-drawn (re-adding a deleted
-box would resurrect it as an enforced module).
+`annotate` is **symmetric**. An **addition** that drifted past the lock without a
+marker — a bare new edge or box — is rewritten in place as `#proposed`: it leaves
+the allow-list, so the silent grant becomes a red-again check awaiting approval. A
+**removal** — an element or edge that is in the lock but was *deleted* from the
+diagram — is **re-materialised** back into the source tagged `#proposal-delete`,
+reconstructing a deleted nested subtree in place and re-declaring its edges. So a
+restructure that removes a component is reviewable exactly like one that adds: the
+deletion comes back as a red proposal you can see in `diff` and enact with
+`approve`, rather than as silent drift a failing `check` only hints at.
 
 It also **paints the markers** — every `#proposed` edge/box gets an intrinsic
 `style { color amber }`, every `#proposal-delete` a `style { color red }`, written
@@ -354,19 +358,28 @@ boundry diff     [--arch <dir>] [--per-layer]
 | `--per-layer` | `diff` only: emit one focused view per layer instead of the single proposed-changes view. |
 | `sources...` | `check` only: paths to lint. Default `src`. |
 
-- **`check`** compiles the rules and runs the linter. Exits non-zero on any violation.
-- **`generate`** just emits the dependency-cruiser config so you can commit it or
-  run `depcruise` yourself.
-- **`verify`** rejects dependencies granted without a proposal, comparing the
-  diagram against the accepted `boundry.lock`. Needs a lock — run `approve` once
-  to record one.
-- **`approve`** runs the same gate, then enacts markers (strips `#proposed`,
-  removes `#proposal-delete`) and writes `boundry.lock`. For humans, not agents.
-- **`annotate`** rewrites undeclared additions as `#proposed`, diffing against
-  `boundry.lock`.
+- **`check`** enforces the accepted **`boundry.lock`** (not the working diagram)
+  against your code, and runs the linter. When a diagram is present it first runs
+  the **parity gate** — rejecting any un-annotated drift between the diagram and
+  the lock — then enforces. With no diagram, the lock alone enforces
+  (engine-independent). Needs a lock; exits non-zero on any violation.
+- **`generate`** emits the dependency-cruiser config from the lock, so it matches
+  exactly what `check` enforces.
+- **`verify`** is the parity gate on its own: it rejects any change between the
+  diagram and the lock that skipped a marker — an addition without `#proposed`
+  **or** a removal without `#proposal-delete`.
+- **`approve`** folds the diagram into the lock — the only op that changes what is
+  enforced. It refuses un-annotated drift first, then enacts markers (strips
+  `#proposed`, removes `#proposal-delete`) and writes `boundry.lock`. For humans,
+  not agents.
+- **`annotate`** stages drift as proposals, symmetrically: an undeclared addition
+  becomes `#proposed`; an element/edge deleted from the diagram is re-materialised
+  as `#proposal-delete`. Diffs against `boundry.lock`.
 - **`diff`** generates a single colour-coded "proposed changes" review view into a
   derived `boundry.diff.likec4` (or, with `--per-layer`, one focused view per layer
   that draws a change).
+
+**Commit `boundry.lock`** — it is the enforced contract, and CI checks against it.
 
 Boundry warns (but does not fail) when a mapped folder matches **zero** files, and
 **fails outright** when a check analysed no files at all — so a passing check can
@@ -386,9 +399,9 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 20 }
       - run: npm ci
+      # Enforces the committed boundry.lock against the code, and rejects any
+      # un-annotated drift between the diagram and the lock (the parity gate).
       - run: npx boundry check --arch arch src
-      # Reject any dependency granted without a proposal, vs the committed lock.
-      - run: npx boundry verify --arch arch
 ```
 
 ## Programmatic use (SDK)
@@ -397,6 +410,7 @@ The CLI is a thin wrapper over the SDK. Everything is pluggable — the diagram
 source and the target linter are both adapters behind ports.
 
 ```ts
+import { readFileSync } from 'node:fs';
 import { Pipeline, LikeC4Visualizer, DepCruiserEnforcer } from 'boundry';
 
 const pipeline = new Pipeline(
@@ -404,7 +418,9 @@ const pipeline = new Pipeline(
   new DepCruiserEnforcer(),
 );
 
-const result = await pipeline.check(['src']);
+// Enforce the accepted lock — the committed contract — against your code.
+const lock = readFileSync('arch/boundry.lock', 'utf8');
+const result = await pipeline.check(lock, ['src']);
 if (!result.ok) {
   for (const v of result.violations) console.error(`${v.from} → ${v.to}`);
   process.exit(1);

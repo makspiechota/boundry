@@ -4,7 +4,8 @@ import { resolve, join } from "node:path";
 import { cpSync, existsSync, mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { LikeC4 } from "likec4";
-import { Pipeline } from "../../core/pipeline/pipeline.js";
+import { Pipeline, inParity, type VerifyResult } from "../../core/pipeline/pipeline.js";
+export type { VerifyResult } from "../../core/pipeline/pipeline.js";
 import { LikeC4Visualizer } from "../../adapters/visualizer/likec4.js";
 import { DepCruiserEnforcer } from "../../adapters/enforcer/depcruiser.js";
 import type { CheckResult, DiffView } from "../../core/ports/ports.js";
@@ -12,7 +13,17 @@ import type { AllowedEdge } from "../../core/model/boundary-model.js";
 import {
   newlyAllowedEdges,
   newlyExemptedImporters,
+  serializeModel,
 } from "../../core/model/boundary-model.js";
+
+/**
+ * `check` enforces the accepted lock, not the diagram. These enforcement tests
+ * exercise the steady state (diagram == lock), so we derive the lock straight from
+ * the diagram — the same model `approve` would record — and enforce that.
+ */
+async function lockFromDiagram(archDir: string): Promise<string> {
+  return serializeModel(await new LikeC4Visualizer(archDir).read());
+}
 
 export interface Given {
   likeC4Path: string;
@@ -44,11 +55,12 @@ export function generatingRulesAndVerifying(
       new LikeC4Visualizer(archDir),
       new DepCruiserEnforcer()
     );
+    const lock = await lockFromDiagram(archDir);
 
     const previousCwd = process.cwd();
     process.chdir(codebaseRoot);
     try {
-      return await pipeline.check(sources);
+      return await pipeline.check(lock, sources);
     } finally {
       process.chdir(previousCwd);
     }
@@ -172,6 +184,66 @@ export function verifyingAgainstLock(): (given: AnnotateGiven) => Promise<Allowe
   };
 }
 
+// ─── Parity gate: the diagram may differ from the lock only via markers ──
+
+/** The full parity result — additions AND removals — of the diagram vs its lock. */
+export function parityAgainstLock(): (given: AnnotateGiven) => Promise<VerifyResult> {
+  return async ({ archPath }) => {
+    const dir = resolve(archPath);
+    const pipeline = new Pipeline(new LikeC4Visualizer(dir), new DepCruiserEnforcer());
+    return pipeline.verify(readFileSync(join(dir, "boundry.lock"), "utf8"));
+  };
+}
+
+/**
+ * Annotate a drifted diagram against its lock (on a throwaway copy), then return
+ * the rewritten source *and* the parity result afterwards — so a test can prove a
+ * silent removal is re-materialised as `#proposal-delete` and parity is restored.
+ */
+export function annotatingRestoresParity(): (
+  given: AnnotateGiven
+) => Promise<{ source: string; parity: VerifyResult }> {
+  return async ({ archPath }) => {
+    const workDir = mkdtempSync(join(tmpdir(), "boundry-annotate-parity-"));
+    cpSync(resolve(archPath), workDir, { recursive: true });
+    const pipeline = new Pipeline(new LikeC4Visualizer(workDir), new DepCruiserEnforcer());
+    const lock = readFileSync(join(workDir, "boundry.lock"), "utf8");
+    await pipeline.annotate(lock);
+    const source = readFileSync(join(workDir, "architecture.likec4"), "utf8");
+    const parity = await pipeline.verify(lock);
+    return { source, parity };
+  };
+}
+
+/** Assertion: the diagram is in parity with its lock — no un-annotated drift. */
+export function parityHolds(result: VerifyResult): void {
+  assert.ok(
+    inParity(result),
+    `expected parity, got drift: +edges ${result.edges.length}, ` +
+      `-edges ${result.removedEdges.length}, -modules ${result.removedModules.length}, ` +
+      `exemptions ${result.exemptions.length}`
+  );
+}
+
+/** Assertion: the parity gate flags exactly these removals (module ids / edge keys). */
+export function reportsRemovals(
+  moduleIds: string[],
+  edgeKeys: string[]
+): (result: VerifyResult) => void {
+  return (result) => {
+    assert.deepEqual(
+      result.removedModules.map((m) => m.id).sort(),
+      [...moduleIds].sort(),
+      "removed modules"
+    );
+    assert.deepEqual(
+      result.removedEdges.map((e) => `${e.from} -> ${e.to}`).sort(),
+      [...edgeKeys].sort(),
+      "removed edges"
+    );
+  };
+}
+
 /**
  * The same delta for importer exemptions. An exemption lifts whole files out of
  * every rule, so a new one is a grant and has to be as visible as a new edge.
@@ -283,12 +355,13 @@ export function approvingThenVerifying(
 
     const visualizer = new LikeC4Visualizer(workDir);
     await visualizer.approve();
+    const lock = await lockFromDiagram(workDir);
 
     const pipeline = new Pipeline(visualizer, new DepCruiserEnforcer());
     const previousCwd = process.cwd();
     process.chdir(resolve(codebasePath));
     try {
-      return await pipeline.check(sources);
+      return await pipeline.check(lock, sources);
     } finally {
       process.chdir(previousCwd);
     }
@@ -351,12 +424,15 @@ export function annotatingThenChecking(sources: string[] = ["src"]): WhenAction 
     const workDir = mkdtempSync(join(tmpdir(), "boundry-annotate-check-"));
     cpSync(resolve(likeC4Path), workDir, { recursive: true });
     const pipeline = new Pipeline(new LikeC4Visualizer(workDir), new DepCruiserEnforcer());
-    await pipeline.annotate(readFileSync(join(workDir, "boundry.lock"), "utf8"));
+    const lock = readFileSync(join(workDir, "boundry.lock"), "utf8");
+    await pipeline.annotate(lock);
 
+    // Enforcement is against the accepted lock, which never granted the
+    // self-approved edge — so the import that used it is a violation.
     const previousCwd = process.cwd();
     process.chdir(resolve(codebasePath));
     try {
-      return await pipeline.check(sources);
+      return await pipeline.check(lock, sources);
     } finally {
       process.chdir(previousCwd);
     }

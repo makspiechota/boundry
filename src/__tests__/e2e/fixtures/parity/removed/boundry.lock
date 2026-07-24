@@ -1,0 +1,34 @@
+{
+  "modules": [
+    {
+      "id": "app",
+      "title": "App",
+      "path": "src/app",
+      "kind": "folder"
+    },
+    {
+      "id": "app.inner",
+      "title": "Inner Service",
+      "path": "src/app/inner",
+      "kind": "folder"
+    },
+    {
+      "id": "infra",
+      "title": "Infra",
+      "path": "src/infra",
+      "kind": "folder"
+    }
+  ],
+  "allowed": [
+    {
+      "from": "app",
+      "to": "infra"
+    },
+    {
+      "from": "app.inner",
+      "to": "infra"
+    }
+  ],
+  "wildcards": [],
+  "exemptImporters": []
+}

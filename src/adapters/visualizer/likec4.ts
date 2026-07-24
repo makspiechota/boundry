@@ -626,6 +626,120 @@ export class LikeC4Visualizer implements VisualizerPort {
   }
 
   /**
+   * Re-materialise deleted elements and edges into the source, tagged
+   * `#proposal-delete`, so a removal is a reviewable red proposal rather than
+   * silent drift. Modules are rebuilt with their folder/file mapping and nesting
+   * (a deleted subtree is reconstructed as one nested block, inserted into the
+   * surviving parent's body, or the model root for a top-level one); edges are
+   * re-declared by fqn at the model root. Idempotent — anything already present in
+   * the source (by fqn / by endpoints) is skipped. Never an LLM edit: it splices
+   * text at CST anchors, and `styleMarkers`/`diff` then colour it red.
+   */
+  async proposeDeletions(modules: Module[], edges: AllowedEdge[]): Promise<void> {
+    if (modules.length === 0 && edges.length === 0) return;
+    const likec4: any = await LikeC4.fromWorkspace(this.workspaceDir);
+
+    interface DocInfo {
+      filePath: string;
+      text: string;
+      elementByFqn: Map<string, any>;
+      modelBlock: any;
+    }
+    const docs: DocInfo[] = [];
+    const existingFqns = new Set<string>();
+    const existingEdges = new Set<string>();
+
+    for (const doc of likec4.LangiumDocuments.all) {
+      const filePath: string = doc.uri.fsPath;
+      if (!filePath.endsWith('.likec4') || filePath.endsWith(DIFF_FILE)) continue;
+      const text: string = doc.textDocument?.getText?.() ?? readFileSync(filePath, 'utf8');
+      const elementByFqn = new Map<string, any>();
+      let modelBlock: any;
+      walkContained(doc.parseResult?.value, (node) => {
+        if (node.$type === 'Element') {
+          const fqn = fqnOf(node);
+          if (fqn) {
+            elementByFqn.set(fqn, node);
+            existingFqns.add(fqn);
+          }
+          if (node.$container?.$type === 'Model' && !modelBlock) modelBlock = node.$container;
+        } else if (node.$type === 'Relation') {
+          const from = fqnOf(endpointElement(node.source));
+          const to = fqnOf(endpointElement(node.target));
+          if (from && to) existingEdges.add(`${from} -> ${to}`);
+        }
+      });
+      docs.push({ filePath, text, elementByFqn, modelBlock });
+    }
+    docs.sort((a, b) => a.filePath.localeCompare(b.filePath));
+    const primary = docs.find((d) => d.modelBlock);
+
+    // Idempotency: only re-add what is genuinely absent from the source.
+    const addModules = modules.filter((m) => !existingFqns.has(m.id));
+    const addEdges = edges.filter((e) => !existingEdges.has(`${e.from} -> ${e.to}`));
+    if (addModules.length === 0 && addEdges.length === 0) return;
+
+    const childrenOf = (fqn: string): Module[] =>
+      addModules.filter((m) => parentScope(m.id) === fqn);
+    const moduleBlock = (m: Module): string => {
+      const indent = '  '.repeat(m.id.split('.').length);
+      const name = m.id.split('.').pop();
+      const mapping = m.kind === 'file' ? `file '${m.path}'` : `folder '${m.path}'`;
+      const lines = [
+        `${indent}module ${name} '${m.title}' {`,
+        `${indent}  #proposal-delete`,
+        `${indent}  metadata { ${mapping} }`,
+        ...childrenOf(m.id).map(moduleBlock),
+        `${indent}}`,
+      ];
+      return lines.join('\n');
+    };
+
+    // Accumulate insertions keyed by an anchor position, so several blocks that
+    // land in the same body (or the model root) merge into one splice.
+    const inserts: { filePath: string; at: number; text: string }[] = [];
+    // The start of the line the block's `{ … }` closes on, so an inserted block
+    // sits as whole lines and the closing brace keeps its own indentation.
+    const atClosingLine = (text: string, cst: any): number => {
+      const brace = text.lastIndexOf('}', cst.end - 1);
+      return text.lastIndexOf('\n', brace) + 1;
+    };
+
+    // A module is a subtree ROOT when its parent is not itself being re-added — so
+    // its parent survives, or it is top-level. Reconstruct each root's whole
+    // subtree as one block (deepest-first recursion), then anchor it.
+    for (const root of addModules.filter((m) => !addModules.some((p) => p.id === parentScope(m.id)))) {
+      const parent = parentScope(root.id);
+      const block = `${moduleBlock(root)}\n`;
+      if (!parent) {
+        if (primary) inserts.push({ filePath: primary.filePath, at: atClosingLine(primary.text, primary.modelBlock.$cstNode), text: block });
+      } else {
+        const owner = docs.find((d) => d.elementByFqn.has(parent));
+        if (owner) inserts.push({ filePath: owner.filePath, at: atClosingLine(owner.text, owner.elementByFqn.get(parent).body.$cstNode), text: block });
+      }
+    }
+    if (addEdges.length && primary) {
+      const text = addEdges.map((e) => `  ${e.from} -> ${e.to} #proposal-delete\n`).join('');
+      inserts.push({ filePath: primary.filePath, at: atClosingLine(primary.text, primary.modelBlock.$cstNode), text });
+    }
+
+    // Apply per file, back-to-front, so earlier offsets stay valid.
+    const byFile = new Map<string, { at: number; text: string }[]>();
+    for (const ins of inserts) {
+      const list = byFile.get(ins.filePath) ?? [];
+      list.push({ at: ins.at, text: ins.text });
+      byFile.set(ins.filePath, list);
+    }
+    for (const [filePath, list] of byFile) {
+      let next = docs.find((d) => d.filePath === filePath)!.text;
+      for (const { at, text } of list.sort((a, b) => b.at - a.at)) {
+        next = next.slice(0, at) + text + next.slice(at);
+      }
+      writeFileSync(filePath, next);
+    }
+  }
+
+  /**
    * Paint intrinsic style on every marked edge and box, so a proposal is
    * highlighted on *every* LikeC4 surface — base views and the "relationships of
    * X" panel, not just the generated diff views (which only carry view-scoped

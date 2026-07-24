@@ -236,17 +236,24 @@ box, and an edge left pointing at a deleted box makes the diagram invalid.
 ## Running it
 
 ```bash
-boundry check   --arch <dir> [--cwd <repo>] src   # run the linter; exit 1 on any violation
-boundry generate --arch <dir>                     # emit the dependency-cruiser config
-boundry verify  --arch <dir>                       # reject edges granted without #proposed (vs boundry.lock)
-boundry approve --arch <dir>                        # HUMAN ONLY: strip markers = approve, update boundry.lock
+boundry check   --arch <dir> [--cwd <repo>] src   # enforce the lock + parity gate; exit 1 on any violation
+boundry generate --arch <dir>                     # emit the dependency-cruiser config (from the lock)
+boundry verify  --arch <dir>                       # parity gate: reject un-annotated drift vs boundry.lock
+boundry approve --arch <dir>                        # HUMAN ONLY: fold the diagram into boundry.lock
 boundry diff    --arch <dir> [--per-layer]         # write the 'proposed changes' review view (--per-layer: one view per layer)
 ```
 
 `--arch` is the LikeC4 workspace directory (all `.likec4` files in it are
-merged). `--cwd` is the repo root the `folder` paths resolve against. `verify`
-compares the diagram against the accepted `boundry.lock` — the baseline `approve`
-records — so it needs no git ref.
+merged). `--cwd` is the repo root the `folder` paths resolve against.
+
+**`check` enforces the accepted `boundry.lock`, not the diagram you are editing.**
+Drawing a `#proposed` edge or deleting a box does not change what is enforced until
+a human runs `approve`. Before enforcing, `check` runs a **parity gate** that
+rejects any change between the diagram and the lock that skipped a marker — a bare
+added edge *or* a box/edge deleted without `#proposal-delete`. So you cannot slip a
+change past enforcement by editing the diagram: mark it, and it stays blocked until
+approved; delete it outright, and `check` fails until you `annotate` (which
+re-materialises the deletion as `#proposal-delete`) or revert.
 
 The lifecycle is: **propose** (`#proposed`, check still red) → **approve** (a
 human strips the marker; the edge joins the allow-list) → **commit** (git).

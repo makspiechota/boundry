@@ -1,4 +1,4 @@
-import type { AllowedEdge, BoundaryModel } from '../model/boundary-model.js';
+import type { AllowedEdge, BoundaryModel, Module } from '../model/boundary-model.js';
 
 /** A driven port: turns some diagram source into the boundary model. */
 export interface VisualizerPort {
@@ -15,6 +15,15 @@ export interface VisualizerPort {
    * marked is left alone. Source-preserving; never an LLM edit.
    */
   propose(edges: AllowedEdge[], moduleIds: string[]): Promise<void>;
+  /**
+   * Re-materialise elements and edges that were deleted from the diagram (present
+   * in the accepted lock, absent now) back into the source, tagged
+   * `#proposal-delete`, so a removal becomes a reviewable red proposal instead of
+   * silent drift. Modules are reconstructed with their folder/file mapping and
+   * nesting; edges are re-declared by fqn. The inverse of `approve` for removals.
+   * Idempotent — anything already present is left alone. Never an LLM edit.
+   */
+  proposeDeletions(modules: Module[], edges: AllowedEdge[]): Promise<void>;
   /**
    * Paint intrinsic `style { color … }` on every edge/box carrying a marker, so a
    * proposal is highlighted on every LikeC4 surface — base views and the

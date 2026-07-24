@@ -1,0 +1,84 @@
+{
+  "modules": [
+    {
+      "id": "adapters.enforcer",
+      "title": "Enforcer Adapter",
+      "path": "src/adapters/enforcer",
+      "kind": "folder"
+    },
+    {
+      "id": "adapters.visualizer",
+      "title": "Visualizer Adapter",
+      "path": "src/adapters/visualizer",
+      "kind": "folder"
+    },
+    {
+      "id": "cli",
+      "title": "CLI",
+      "path": "src/cli",
+      "kind": "folder"
+    },
+    {
+      "id": "sdk.model",
+      "title": "Boundary Model",
+      "path": "src/core/model",
+      "kind": "folder"
+    },
+    {
+      "id": "sdk.pipeline",
+      "title": "Pipeline",
+      "path": "src/core/pipeline",
+      "kind": "folder"
+    },
+    {
+      "id": "sdk.ports",
+      "title": "Ports",
+      "path": "src/core/ports",
+      "kind": "folder"
+    }
+  ],
+  "allowed": [
+    {
+      "from": "adapters.enforcer",
+      "to": "sdk.model"
+    },
+    {
+      "from": "adapters.enforcer",
+      "to": "sdk.ports"
+    },
+    {
+      "from": "adapters.visualizer",
+      "to": "sdk.model"
+    },
+    {
+      "from": "adapters.visualizer",
+      "to": "sdk.ports"
+    },
+    {
+      "from": "cli",
+      "to": "adapters.enforcer"
+    },
+    {
+      "from": "cli",
+      "to": "adapters.visualizer"
+    },
+    {
+      "from": "cli",
+      "to": "sdk.pipeline"
+    },
+    {
+      "from": "sdk.pipeline",
+      "to": "sdk.model"
+    },
+    {
+      "from": "sdk.pipeline",
+      "to": "sdk.ports"
+    },
+    {
+      "from": "sdk.ports",
+      "to": "sdk.model"
+    }
+  ],
+  "wildcards": [],
+  "exemptImporters": []
+}

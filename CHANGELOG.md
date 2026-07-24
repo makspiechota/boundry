@@ -4,6 +4,49 @@ All notable changes to Boundry are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versioning follows [semver](https://semver.org/).
 
+## [0.7.0] — 2026-07-24
+
+The enforced contract moves from the diagram to the **lock**. The diagram becomes
+a proposal surface; enforcement is engine-independent and changes only on
+`approve`.
+
+### Changed
+
+- **`check` and `generate` now enforce the accepted `boundry.lock`, not the
+  working diagram** ([#10]). The lock — a serialized boundary model, no LikeC4 in
+  it — is the source of truth; the diagram is a staging surface for proposing
+  changes to it. Consequences:
+  - **Enforcement is engine-independent.** `check`/`generate` read the lock, so
+    they need no diagram at all — you can swap the LikeC4 adapter, or enforce with
+    only a committed lock. The visualizer is a driven port again, not something
+    enforcement rides on.
+  - **Editing the diagram never moves enforcement on its own.** Drawing a proposal
+    or deleting a box changes nothing until `approve` folds it into the lock.
+  - **`check` runs a parity gate first.** When a diagram is present, `check`
+    rejects any *un-annotated* drift between it and the lock — a self-granted edge
+    (add without `#proposed`) **or** a silent removal (delete without
+    `#proposal-delete`) — so the diagram can never silently disagree with what the
+    lock enforces. This subsumes `verify` (now the parity gate on its own, extended
+    to removals). With no diagram, the gate is skipped and the lock alone enforces.
+  - **`check`/`generate` require a lock** — with none, they error "run `approve`
+    first" (the first `approve` bootstraps it). `approve` refuses to accept any
+    un-annotated drift, so every change reaches the lock through a reviewed marker.
+  - The `boundry.lock` **must be committed** — it is the contract CI enforces.
+
+### Added
+
+- **`annotate` is symmetric — it stages removals, not just additions** ([#9]). It
+  already rewrote a bare new edge/box as `#proposed`; it now also detects an
+  element or edge that is in the lock but **deleted** from the diagram and
+  **re-materialises it** into the source tagged `#proposal-delete` — reconstructing
+  a deleted nested subtree in place, re-declaring deleted edges by fqn. So a
+  restructure that removes a component is reviewable the same way an addition is:
+  *delete → `annotate` → review (`diff` draws it red) → `approve` removes it from
+  the lock*. Idempotent; `styleMarkers` colours it red like any marker.
+
+[#9]: https://github.com/makspiechota/boundry/issues/9
+[#10]: https://github.com/makspiechota/boundry/issues/10
+
 ## [0.6.0] — 2026-07-22
 
 ### Changed

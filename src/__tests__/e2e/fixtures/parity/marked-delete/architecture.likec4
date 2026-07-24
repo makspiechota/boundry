@@ -1,0 +1,20 @@
+specification {
+  element module { style { shape rectangle } }
+  tag proposed { color #f59e0b }
+  tag proposal-delete { color #ef4444 }
+}
+model {
+  module app 'App' {
+    metadata { folder 'src/app' }
+    module inner 'Inner Service' {
+      #proposal-delete
+      metadata { folder 'src/app/inner' }
+    }
+  }
+  module infra 'Infra' {
+    metadata { folder 'src/infra' }
+  }
+  app -> infra
+  app.inner -> infra #proposal-delete
+}
+views { view index { include * } }
