@@ -147,6 +147,18 @@ export class Pipeline {
   }
 
   /**
+   * Compute the scope report AND (re)draw the review view from it — the render side
+   * of the same computation the gate enforces, so the picture and the verdict can
+   * never disagree. Returns the report so the caller can also print it. The view is
+   * a derived artifact the visualizer owns; `approve` clears it.
+   */
+  async reviewScope(lock: string, changeset: string, changedFiles: string[]): Promise<ScopeReport> {
+    const report = this.scopeReport(lock, changeset, changedFiles);
+    await this.visualizer.emitReviewView(report.states);
+    return report;
+  }
+
+  /**
    * The parity gate: how the working diagram differs from the accepted `lock`.
    * The diagram may differ only through marked proposals — a `#proposed` edge is
    * excluded from the allow-list, a `#proposal-delete` element stays present until
