@@ -1,6 +1,6 @@
 ---
 name: define-architecture-boundaries
-description: How to annotate a LikeC4 diagram so Boundry compiles it into deterministic dependency-linter rules, and how to propose an architecture change with the #proposed marker instead of granting yourself a dependency. Use when creating or editing an architecture Boundry enforces, or when a boundary violation blocks you.
+description: How to annotate a LikeC4 diagram so Boundry compiles it into deterministic dependency-linter rules, how to propose an architecture change with the #proposed marker instead of granting yourself a dependency, and how to work within a task's pre-authorized change scope (#touch). Use when creating or editing an architecture Boundry enforces, when a boundary violation blocks you, when declaring the components a task may modify, or when `boundry check` reports a component changed outside the approved scope.
 ---
 
 # Defining architecture boundaries for Boundry
@@ -75,6 +75,11 @@ specification {
   // Marks a wildcard box. Reserved for the composition root.
   tag anything {
     color #64748b
+  }
+  // A plan-agent's change scope: the components a task may modify. Sealed by a
+  // human's `approve`, then enforced by `check`. Green in the review view.
+  tag touch {
+    color #22c55e
   }
 }
 
@@ -222,6 +227,68 @@ box, and an edge left pointing at a deleted box makes the diagram invalid.
   is declared this fails outright; where it is not, it is still dishonest —
   model the folder and propose the edge instead.
 
+## Working within a change scope — `#touch`
+
+This is a **separate axis** from the architecture. The edges above govern which
+modules may *import* which — the project's standing structure. A **change scope**
+governs which components a single task may *modify at all* — its blast radius,
+pre-authorized before any code is written. The two are enforced together by the
+same `boundry check`.
+
+There are two roles. Know which one you are.
+
+### If you are planning a task (declaring the scope)
+
+Before the coding work starts, tag every component the task is allowed to modify
+with `#touch` — and nothing else. This is an *assertion of intent*: Boundry cannot
+infer it, so you declare it.
+
+```likec4
+  module orders 'Orders' {
+    #touch
+    metadata { folder 'src/orders' }
+  }
+```
+
+Tag only what the task genuinely needs to change. Then **stop** — a human runs
+`boundry approve`, which seals your `#touch` set into `boundry.changeset` (the
+sanctioned scope, cut from the current commit) and strips the tags. You do not run
+`approve`. Over-tagging defeats the guardrail; under-tagging just means an honest
+re-approval later if the task grows.
+
+### If you are doing the coding work (staying inside the scope)
+
+Once a `boundry.changeset` exists, you may modify **only** the components in it.
+`boundry check` maps every file you changed (since the sealed base) to its module
+and **fails** if any module is outside the scope — a hard, deterministic gate you
+hit in your own loop, not an after-the-fact review. Run it as you work.
+
+`boundry review` shows the picture: **green** = authorized and modified, **grey**
+= authorized but untouched (fine), **red** = modified *outside* the scope (the
+failure).
+
+**When `check` reports a component modified outside the approved scope**, that is
+almost always right: you are touching more than the task authorized. **Revert the
+stray change** and route the work through the components you were given. If the
+extra change is genuinely required, **stop and say so** — a human must re-approve
+a wider scope. Specifically:
+
+- **Never add `#touch` to a component to unblock yourself.** Tagging is the
+  plan-agent's declaration and only a human's `approve` seals it — adding a tag
+  mid-work grants nothing and running `approve` is not yours to do. It is the exact
+  analogue of adding a bare edge: the guardrail wearing a lab coat.
+- **Never run `boundry approve` or `boundry seal`.** `approve` seals the scope;
+  `seal` strips the changeset before merge. Both are human/CI acts.
+- **Never hand-edit `boundry.changeset`** (the sealed scope) **or
+  `boundry.review.likec4`** (a derived view `review` overwrites). Editing the
+  changeset to add your module is the same self-grant; edits to the review file
+  enforce nothing and are lost.
+- **Never route a change through an unauthorized component** to make the diff land
+  elsewhere — same bypass, new disguise.
+
+A task with no `boundry.changeset` has no scope gate — work normally under the
+import rules alone.
+
 ## Checklist
 
 - [ ] Every folder you want governed has an element with `metadata { folder '…' }`.
@@ -232,19 +299,25 @@ box, and an edge left pointing at a deleted box makes the diagram invalid.
 - [ ] You added no `#anything` box and no edge into one.
 - [ ] You added or widened no `exemptImporters` pattern.
 - [ ] You deleted nothing directly — removals are tagged `#proposal-delete`.
+- [ ] If a `boundry.changeset` exists, every file you changed maps to a component
+      it authorizes — you widened no scope and ran neither `approve` nor `seal`.
 
 ## Running it
 
 ```bash
-boundry check   --arch <dir> [--cwd <repo>] src   # enforce the lock + parity gate; exit 1 on any violation
+boundry check   --arch <dir> [--cwd <repo>] [--strict-plan] src  # enforce the lock + parity gate + change-scope gate; exit 1 on any violation
 boundry generate --arch <dir>                     # emit the dependency-cruiser config (from the lock)
 boundry verify  --arch <dir>                       # parity gate: reject un-annotated drift vs boundry.lock
-boundry approve --arch <dir>                        # HUMAN ONLY: fold the diagram into boundry.lock
+boundry approve --arch <dir> [--base <ref>]        # HUMAN ONLY: fold the diagram into boundry.lock AND seal any #touch scope
 boundry diff    --arch <dir> [--per-layer]         # write the 'proposed changes' review view (--per-layer: one view per layer)
+boundry review  --arch <dir> [--base <ref>]        # colour-back the change scope vs actual changes (green/grey/red)
+boundry seal    --arch <dir>                        # HUMAN/CI ONLY: strip boundry.changeset before merge
 ```
 
 `--arch` is the LikeC4 workspace directory (all `.likec4` files in it are
-merged). `--cwd` is the repo root the `folder` paths resolve against.
+merged). `--cwd` is the repo root the `folder` paths resolve against. `--base` is
+the git ref a change scope is measured from (defaults to the sealed base, or HEAD
+at `approve`); `--strict-plan` warns on authorized-but-untouched components.
 
 **`check` enforces the accepted `boundry.lock`, not the diagram you are editing.**
 Drawing a `#proposed` edge or deleting a box does not change what is enforced until
@@ -255,5 +328,12 @@ change past enforcement by editing the diagram: mark it, and it stays blocked un
 approved; delete it outright, and `check` fails until you `annotate` (which
 re-materialises the deletion as `#proposal-delete`) or revert.
 
-The lifecycle is: **propose** (`#proposed`, check still red) → **approve** (a
-human strips the marker; the edge joins the allow-list) → **commit** (git).
+The lifecycle for an architecture change is: **propose** (`#proposed`, check still
+red) → **approve** (a human strips the marker; the edge joins the allow-list) →
+**commit** (git).
+
+The lifecycle for a task's change scope is: **declare** (a plan-agent tags
+`#touch`) → **approve** (a human seals `boundry.changeset`) → **work** (the coding
+agent stays inside it; `check` gates every edit) → **review** (green/grey/red) →
+**seal** (a human/CI strips the changeset before merge, so only the lock reaches
+main).

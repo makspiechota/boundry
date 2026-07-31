@@ -339,15 +339,64 @@ derived, it's a `.gitignore` candidate (`boundry.diff.likec4`).
 > Boundry emits). Boundry itself depends on that floor; the tool you review with
 > (`likec4 serve`, the CLI, or the IDE extension) has to meet it too.
 
+## Governing an agent's change scope — `#touch`
+
+The import rules govern the project's *standing* structure. A **change scope**
+governs a different axis: which components a *single task* may modify at all — its
+blast radius, **pre-authorized before the agent writes any code**. An agent's most
+common failure isn't a bad edge; it's touching far more than the task needed.
+Boundry can't infer intent, so it's declared and sealed up front, then enforced
+deterministically while the agent works.
+
+**declare** → **approve** → **work** → **review** → **seal**
+
+A plan-agent tags every component the task may modify with `#touch`:
+
+```likec4
+  module orders 'Orders' {
+    #touch
+    metadata { folder 'src/orders' }
+  }
+```
+
+A human `approve`s it — sealing the set into an ephemeral **`boundry.changeset`**
+(cut from the current commit) and stripping the tags, so the committed diagram
+stays clean. The coding agent then works inside that envelope, and `boundry check`
+maps every file it changed to a module and **fails on any component outside the
+scope** — the leash it hits in its own loop, not an audit read afterward.
+
+```bash
+boundry approve --arch arch          # HUMAN: fold the diagram into the lock AND seal the #touch scope
+boundry check   --arch arch src      # imports + change scope; exit 1 if a component was modified out of scope
+boundry review  --arch arch          # green = authorized & modified · grey = authorized, untouched · red = out of scope
+boundry seal    --arch arch          # HUMAN/CI: strip boundry.changeset before merge — only the lock reaches main
+```
+
+`review` also draws a navigable **`boundry.review.likec4`** colouring each module
+by its state, so a reviewer can traverse the sealed scope against what actually
+changed. Like the touch set itself, the changeset is **per-task and ephemeral** —
+`seal` removes it before merge, a natural CI gate ("no changeset on `main`"), so
+the trunk only ever carries the permanent lock.
+
+Crucially, `approve` *seals a plan* — it runs before the work, so the parity role
+lives in `check`, which gates every edit against the sealed scope. A blocked agent
+must not widen its own `#touch` set (only a human's `approve` seals one); it
+reverts, or asks for a wider scope. The
+[skill](.claude/skills/define-architecture-boundaries/SKILL.md) spells out both
+roles. A repo with no `boundry.changeset` has no scope gate — the import rules
+apply alone.
+
 ## CLI
 
 ```
-boundry check    [--arch <dir>] [--cwd <dir>] [sources...]
+boundry check    [--arch <dir>] [--cwd <dir>] [--base <ref>] [--strict-plan] [sources...]
 boundry generate [--arch <dir>] [--cwd <dir>] [--out <file>]
 boundry verify   [--arch <dir>] [--cwd <dir>]
-boundry approve  [--arch <dir>] [--cwd <dir>]
+boundry approve  [--arch <dir>] [--cwd <dir>] [--base <ref>]
 boundry annotate [--arch <dir>]
 boundry diff     [--arch <dir>] [--per-layer]
+boundry review   [--arch <dir>] [--cwd <dir>] [--base <ref>]
+boundry seal     [--arch <dir>]
 ```
 
 | Flag | Meaning |
@@ -356,13 +405,17 @@ boundry diff     [--arch <dir>] [--per-layer]
 | `--cwd <dir>` | Repo root to check. `folder` paths are relative to it. Lets you run from anywhere. |
 | `--out <file>` | `generate` only: where to write the dependency-cruiser config. Default `.dependency-cruiser.cjs`. |
 | `--per-layer` | `diff` only: emit one focused view per layer instead of the single proposed-changes view. |
+| `--base <ref>` | Change-scope commands: the git ref changes are measured from. Defaults to the sealed base (`review`/`check`) or HEAD (`approve`). |
+| `--strict-plan` | `check` only: warn on components authorized (`#touch`) but never modified. |
 | `sources...` | `check` only: paths to lint. Default `src`. |
 
 - **`check`** enforces the accepted **`boundry.lock`** (not the working diagram)
   against your code, and runs the linter. When a diagram is present it first runs
   the **parity gate** — rejecting any un-annotated drift between the diagram and
   the lock — then enforces. With no diagram, the lock alone enforces
-  (engine-independent). Needs a lock; exits non-zero on any violation.
+  (engine-independent). When a **`boundry.changeset`** is present it also runs the
+  **change-scope gate**, failing on any component modified outside the sealed
+  `#touch` scope. Needs a lock; exits non-zero on any violation.
 - **`generate`** emits the dependency-cruiser config from the lock, so it matches
   exactly what `check` enforces.
 - **`verify`** is the parity gate on its own: it rejects any change between the
@@ -370,14 +423,21 @@ boundry diff     [--arch <dir>] [--per-layer]
   **or** a removal without `#proposal-delete`.
 - **`approve`** folds the diagram into the lock — the only op that changes what is
   enforced. It refuses un-annotated drift first, then enacts markers (strips
-  `#proposed`, removes `#proposal-delete`) and writes `boundry.lock`. For humans,
-  not agents.
+  `#proposed`, removes `#proposal-delete`) and writes `boundry.lock`. It also
+  **seals any `#touch` scope** into `boundry.changeset` and strips the tags. For
+  humans, not agents.
 - **`annotate`** stages drift as proposals, symmetrically: an undeclared addition
   becomes `#proposed`; an element/edge deleted from the diagram is re-materialised
   as `#proposal-delete`. Diffs against `boundry.lock`.
 - **`diff`** generates a single colour-coded "proposed changes" review view into a
   derived `boundry.diff.likec4` (or, with `--per-layer`, one focused view per layer
   that draws a change).
+- **`review`** colour-backs a task's sealed change scope against what actually
+  changed — green (authorized & modified), grey (authorized, untouched), red (out
+  of scope) — printing it and drawing a derived `boundry.review.likec4`.
+- **`seal`** strips the ephemeral `boundry.changeset` before merge, so only the
+  permanent lock reaches `main`. Pairs with a CI "no changeset on `main`" check.
+  For humans/CI, not agents.
 
 **Commit `boundry.lock`** — it is the enforced contract, and CI checks against it.
 
@@ -399,9 +459,18 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 20 }
       - run: npm ci
-      # Enforces the committed boundry.lock against the code, and rejects any
-      # un-annotated drift between the diagram and the lock (the parity gate).
+      # Enforces the committed boundry.lock against the code, rejects any
+      # un-annotated drift (the parity gate), and — when a boundry.changeset is
+      # present — fails on any component modified outside the sealed #touch scope.
       - run: npx boundry check --arch arch src
+```
+
+If you use change scopes, add a gate so an ephemeral `boundry.changeset` never
+lands on `main` (it should be `seal`ed just before merge):
+
+```yaml
+      # On the default branch only: the changeset is per-task and must not persist.
+      - run: test ! -f arch/boundry.changeset || (echo "run 'boundry seal' before merge" && exit 1)
 ```
 
 ## Programmatic use (SDK)
@@ -435,7 +504,9 @@ read/write separation, a public-API boundary).
 
 Today: **TypeScript** via dependency-cruiser, **LikeC4** as the diagram source.
 Both are adapters, so more languages/linters and diagram formats can plug in
-without touching the core.
+without touching the core. Boundry now governs two axes off the one diagram: the
+**import** rules (standing structure) and a per-task **change scope** (`#touch`,
+an agent's pre-authorized blast radius).
 
 Current limitations:
 
