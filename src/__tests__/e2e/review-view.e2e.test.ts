@@ -39,6 +39,24 @@ test('review view · colours each module by its scope state and validates clean'
   assert.equal(colors.c, 'red', 'modified outside the scope → red');
 });
 
+test('scope view · draws the declared #touch elements green and validates clean', async () => {
+  const dir = workspace();
+  const tagged = await new LikeC4Visualizer(dir).emitScopeView();
+  assert.deepEqual(tagged, ['a', 'b'], 'the fixture tags modules a and b');
+
+  const likec4: any = await LikeC4.fromWorkspace(dir);
+  const errors: string[] = (likec4.getErrors?.() ?? []).map((e: any) => String(e.message ?? e));
+  assert.deepEqual(errors, [], `expected the scope workspace to validate clean, got: ${errors.join(' | ')}`);
+  const colors: Record<string, string> = {};
+  for (const d of await likec4.diagrams()) {
+    if (d.id !== 'boundry_scope') continue;
+    for (const n of d.nodes ?? []) colors[n.id] = n.color;
+  }
+  assert.equal(colors.a, 'green');
+  assert.equal(colors.b, 'green');
+  assert.equal(colors.c, undefined, 'an untagged module is not drawn in the scope view');
+});
+
 test('review view · nothing in scope removes any stale view file', async () => {
   const dir = workspace();
   const visualizer = new LikeC4Visualizer(dir);

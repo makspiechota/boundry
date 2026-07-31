@@ -132,6 +132,31 @@ export class Pipeline {
   }
 
   /**
+   * Make the declared change scope reviewable *before* `approve` seals it: paint the
+   * `#touch`-tagged elements green (`styleMarkers`, visible on every LikeC4 surface)
+   * and draw the dedicated `boundry.scope.likec4` landing view. Returns the declared
+   * component ids and any that map no files — a `#touch` on a metadata-less box
+   * authorizes nothing, so it is surfaced, not silently sealed.
+   */
+  async declareScope(): Promise<{ declared: string[]; mapsNoFiles: string[] }> {
+    const mapsNoFiles = await this.unmappedTouch();
+    await this.visualizer.styleMarkers();
+    const declared = await this.visualizer.emitScopeView();
+    return { declared, mapsNoFiles };
+  }
+
+  /**
+   * The `#touch`-tagged components that own no source files — a tag on a
+   * metadata-less grouping box, which would seal into a scope that authorizes
+   * nothing and leave the coding agent hitting red on work it thought was approved.
+   */
+  async unmappedTouch(): Promise<string[]> {
+    const model = await this.visualizer.read();
+    const moduleIds = new Set(model.modules.map((m) => m.id));
+    return model.touched.filter((id) => !moduleIds.has(id)).sort();
+  }
+
+  /**
    * Compare a task's actual changes against its sealed envelope — the one
    * computation behind both the touch gate and the review render. `changedFiles`
    * (from git, supplied by the caller) are attributed to modules via the lock's

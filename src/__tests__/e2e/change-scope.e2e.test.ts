@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { resolve, join } from 'node:path';
-import { cpSync, mkdtempSync, readFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { Pipeline } from '../../core/pipeline/pipeline.js';
 import { LikeC4Visualizer } from '../../adapters/visualizer/likec4.js';
@@ -51,6 +51,26 @@ test('change scope · approve strips the #touch tags, leaving a clean diagram', 
   // The modules themselves survive — only the task-scoped tag is gone.
   assert.ok(source.includes("module a 'A'"));
   assert.ok(source.includes("module b 'B'"));
+});
+
+test('change scope · declareScope reports the scope, painting it and drawing the scope view', async () => {
+  const dir = workspace();
+  const pipeline = new Pipeline(new LikeC4Visualizer(dir), new DepCruiserEnforcer());
+  const { declared, mapsNoFiles } = await pipeline.declareScope();
+  assert.deepEqual(declared, ['a', 'b']);
+  assert.deepEqual(mapsNoFiles, [], 'both a and b own folders');
+  // The declared scope becomes a reviewable artifact BEFORE approve: a painted
+  // source and a dedicated view file.
+  assert.ok(existsSync(join(dir, 'boundry.scope.likec4')), 'expected boundry.scope.likec4');
+  assert.ok(readFileSync(join(dir, 'architecture.likec4'), 'utf8').includes('color green'));
+});
+
+test('change scope · a #touch on a component that maps no files is surfaced', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'boundry-grouping-'));
+  cpSync(resolve('src/__tests__/e2e/fixtures/change-scope-grouping'), dir, { recursive: true });
+  const pipeline = new Pipeline(new LikeC4Visualizer(dir), new DepCruiserEnforcer());
+  // `orders` is a metadata-less grouping box — tagged, but it authorizes nothing.
+  assert.deepEqual(await pipeline.unmappedTouch(), ['orders']);
 });
 
 test('change scope · styleMarkers paints #touch green, approve strips it back out', async () => {
