@@ -264,9 +264,11 @@ guardrail; under-tagging just means an honest re-approval later if the task grow
 that already exist, but you can tag a component you are *adding*: model the new
 folder/file as a new module (give it `metadata { folder … }`) **and** tag it
 `#touch` in the same change. One `boundry approve` folds the new module into the
-lock and seals the scope together. Files under a folder no module maps are invisible
-to the scope gate (exactly as they are to the import rules), so **model what you add**
-— otherwise the new tree slips past the blast-radius gate.
+lock and seals the scope together — so **model what you add**. Under a `governRoot`,
+a changed file that no module claims is a **scope violation** (the same rule that
+blocks unmapped *imports*): model it and `#touch` it, or exempt it — a new tree
+cannot slip the gate. Without a govern root, unmapped changes are ignored, so it is
+on you to model additions.
 
 ### If you are doing the coding work (staying inside the scope)
 

@@ -68,3 +68,36 @@ test('touch gate · an authorized-but-untouched component is grey, never blockin
   assert.equal(inScope(report), true);
   assert.deepEqual(report.states.untouched, ['b']);
 });
+
+// Under a govern root the whole tree must be modelled, so a changed file no module
+// claims is a violation — the additive-work backstop (#14). `\.spec\.ts$` is exempt.
+const GOVERNED = JSON.stringify({
+  modules: [{ id: 'a', title: 'A', path: 'src/a', kind: 'folder' }],
+  allowed: [],
+  wildcards: [],
+  exemptImporters: ['\\.spec\\.ts$'],
+  governRoot: 'src',
+});
+const SCOPE_A = JSON.stringify({ touched: ['a'], base: 'BASE' });
+
+test('touch gate · under a govern root, changing code no module claims is a violation', () => {
+  const report = pipeline.scopeReport(GOVERNED, SCOPE_A, ['src/a/x.ts', 'src/reporting/new.ts']);
+  assert.deepEqual(report.unclaimed, ['src/reporting/new.ts']);
+  assert.equal(inScope(report), false);
+});
+
+test('touch gate · govern-root violations spare exempt files and code outside the root', () => {
+  const report = pipeline.scopeReport(GOVERNED, SCOPE_A, [
+    'src/reporting/thing.spec.ts', // exempt
+    'docs/readme.md', // outside the root
+    'src/a/x.ts', // in scope
+  ]);
+  assert.deepEqual(report.unclaimed, []);
+  assert.equal(inScope(report), true);
+});
+
+test('touch gate · without a govern root, unmapped changes stay ignored', () => {
+  const report = pipeline.scopeReport(LOCK, SCOPE, ['src/nowhere/x.ts', 'src/a/x.ts']);
+  assert.deepEqual(report.unclaimed, []);
+  assert.equal(inScope(report), true);
+});
