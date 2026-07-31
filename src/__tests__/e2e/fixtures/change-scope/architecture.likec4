@@ -1,0 +1,31 @@
+specification {
+  element module {
+    style {
+      shape rectangle
+    }
+  }
+  // A plan-agent's declared change scope — the components this task may modify.
+  tag touch {
+    color #22c55e
+  }
+}
+
+model {
+  module a 'A' {
+    #touch
+    metadata { folder 'src/a' }
+  }
+  module b 'B' {
+    #touch
+    metadata { folder 'src/b' }
+  }
+  module c 'C' {
+    metadata { folder 'src/c' }
+  }
+}
+
+views {
+  view index {
+    include *
+  }
+}

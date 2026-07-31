@@ -310,11 +310,20 @@ function statementRemovalRange(statement: any, text: string): TextRange {
   return { start: lineStart, end: nl === -1 ? text.length : nl + 1 };
 }
 
-/** amber for `#proposed`, red for `#proposal-delete` — the intrinsic colour annotate paints. */
+/**
+ * The intrinsic colour each marker paints: amber for a proposed addition, red for
+ * a proposed removal, green for a `#touch` change-scope declaration. `#touch` is
+ * enacted like `#proposed` (stripped on approve — its scope is sealed into the
+ * changeset), so it shares the addition-style handling; only the colour differs.
+ */
 const MARKER_COLOR: Record<string, string> = {
   '#proposed': 'amber',
   '#proposal-delete': 'red',
+  '#touch': 'green',
 };
+
+/** Markers enacted by stripping the token and keeping the statement (vs. removing it). */
+const STRIP_MARKERS = new Set(['#proposed', '#touch']);
 
 /** The canonical intrinsic style annotate injects for a colour. */
 function canonicalStyle(color: string): string {
@@ -414,13 +423,14 @@ function collectApprovalRanges(root: any, text: string): TextRange[] {
   const ranges: TextRange[] = [];
   walkContained(root, (node) => {
     const marker = tagRefText(node, text);
-    if (marker === '#proposed') {
+    if (marker && STRIP_MARKERS.has(marker)) {
       ranges.push(proposedRemovalRange(node, text));
-      // Strip the intrinsic amber style annotate paints, so an approved box does
-      // not stay amber forever and an approved edge goes back to bare.
+      // Strip the intrinsic style annotate paints, so an approved box does not
+      // stay coloured forever and an approved edge goes back to bare. `#touch`
+      // shares this path — its scope is sealed into the changeset, then cleared.
       const statement = enclosingStatement(node);
       const body = statement && statementBody(statement);
-      const style = body && canonicalStyleNode(body, MARKER_COLOR['#proposed'], text);
+      const style = body && canonicalStyleNode(body, MARKER_COLOR[marker], text);
       if (style) {
         if (statement.$type === 'Relation' && bodyHasOnly(body, style)) {
           ranges.push(bodyRemovalRange(body, text));
@@ -458,8 +468,14 @@ export class LikeC4Visualizer implements VisualizerPort {
     const moduleIds = new Set<string>();
     const wildcardIds = new Set<string>();
     const exemptImporters = new Set<string>();
+    const touchedIds = new Set<string>();
     let governRoot: string | undefined;
     for (const el of model.elements()) {
+      // A `#touch` tag declares the element in this task's change scope — the
+      // plan-agent's blast-radius assertion. Transient: `approve` seals it into
+      // the changeset and strips the tag; it never enters the lock.
+      if (el.tags.some((tag) => String(tag) === 'touch')) touchedIds.add(String(el.id));
+
       // Any element may exempt importers; the patterns union across the
       // diagram. LikeC4 forbids a repeated metadata key, so several patterns
       // means either a `|` alternation or one per element.
@@ -527,6 +543,7 @@ export class LikeC4Visualizer implements VisualizerPort {
       governRoot,
       wildcards: [...wildcardIds],
       exemptImporters: [...exemptImporters],
+      touched: [...touchedIds],
     };
   }
 
@@ -758,7 +775,7 @@ export class LikeC4Visualizer implements VisualizerPort {
       const inserts: { at: number; text: string }[] = [];
       walkContained(doc.parseResult?.value, (node) => {
         const marker = tagRefText(node, text);
-        if (marker !== '#proposed' && marker !== '#proposal-delete') return;
+        if (!marker || !(marker in MARKER_COLOR)) return;
         const color = MARKER_COLOR[marker];
         const statement = enclosingStatement(node);
         if (!statement) return;
