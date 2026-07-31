@@ -359,13 +359,16 @@ A plan-agent tags every component the task may modify with `#touch`:
   }
 ```
 
-A human `approve`s it — sealing the set into an ephemeral **`boundry.changeset`**
-(cut from the current commit) and stripping the tags, so the committed diagram
-stays clean. The coding agent then works inside that envelope, and `boundry check`
+…then runs **`boundry scope`**, which paints the tagged components green and draws
+a reviewable **`boundry.scope.likec4`** — so a human can *see* the declared scope
+before sealing it. A human then `approve`s it — sealing the set into an ephemeral
+**`boundry.changeset`** (cut from the current commit) and stripping the tags, so the
+committed diagram stays clean. The coding agent then works inside that envelope, and `boundry check`
 maps every file it changed to a module and **fails on any component outside the
 scope** — the leash it hits in its own loop, not an audit read afterward.
 
 ```bash
+boundry scope   --arch arch          # plan-agent: paint the declared #touch scope green + draw boundry.scope.likec4
 boundry approve --arch arch          # HUMAN: fold the diagram into the lock AND seal the #touch scope
 boundry check   --arch arch src      # imports + change scope; exit 1 if a component was modified out of scope
 boundry review  --arch arch          # green = authorized & modified · grey = authorized, untouched · red = out of scope
@@ -395,6 +398,7 @@ boundry verify   [--arch <dir>] [--cwd <dir>]
 boundry approve  [--arch <dir>] [--cwd <dir>] [--base <ref>]
 boundry annotate [--arch <dir>]
 boundry diff     [--arch <dir>] [--per-layer]
+boundry scope    [--arch <dir>]
 boundry review   [--arch <dir>] [--cwd <dir>] [--base <ref>]
 boundry seal     [--arch <dir>]
 ```
@@ -432,6 +436,10 @@ boundry seal     [--arch <dir>]
 - **`diff`** generates a single colour-coded "proposed changes" review view into a
   derived `boundry.diff.likec4` (or, with `--per-layer`, one focused view per layer
   that draws a change).
+- **`scope`** makes a *declared* scope reviewable **before** `approve` seals it:
+  it paints the `#touch`-tagged components green and draws a derived
+  `boundry.scope.likec4`, and warns on any `#touch` that maps no files. The one
+  change-scope command an agent may run — it changes no enforced state.
 - **`review`** colour-backs a task's sealed change scope against what actually
   changed — green (authorized & modified), grey (authorized, untouched), red (out
   of scope) — printing it and drawing a derived `boundry.review.likec4`.

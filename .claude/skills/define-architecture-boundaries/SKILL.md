@@ -241,7 +241,9 @@ There are two roles. Know which one you are.
 
 Before the coding work starts, tag every component the task is allowed to modify
 with `#touch` — and nothing else. This is an *assertion of intent*: Boundry cannot
-infer it, so you declare it.
+infer it, so you declare it. **Tag only components that own files** — a module with
+`metadata { folder … }` or `{ file … }`. A `#touch` on a metadata-less grouping box
+authorizes nothing (it maps no files); `scope` and `approve` warn when you do it.
 
 ```likec4
   module orders 'Orders' {
@@ -250,11 +252,21 @@ infer it, so you declare it.
   }
 ```
 
-Tag only what the task genuinely needs to change. Then **stop** — a human runs
-`boundry approve`, which seals your `#touch` set into `boundry.changeset` (the
-sanctioned scope, cut from the current commit) and strips the tags. You do not run
-`approve`. Over-tagging defeats the guardrail; under-tagging just means an honest
-re-approval later if the task grows.
+Then run **`boundry scope`** and **stop**. `scope` is the one change-scope command
+you may run: it paints the tagged components green and draws `boundry.scope.likec4`,
+so the human has an artifact to review — without it the diagram looks untouched. It
+changes no enforced state. A human then runs `boundry approve`, which seals your
+`#touch` set into `boundry.changeset` (the sanctioned scope, cut from the current
+commit) and strips the tags. You do not run `approve`. Over-tagging defeats the
+guardrail; under-tagging just means an honest re-approval later if the task grows.
+
+**Additive work — a task that creates new folders/files.** `#touch` tags components
+that already exist, but you can tag a component you are *adding*: model the new
+folder/file as a new module (give it `metadata { folder … }`) **and** tag it
+`#touch` in the same change. One `boundry approve` folds the new module into the
+lock and seals the scope together. Files under a folder no module maps are invisible
+to the scope gate (exactly as they are to the import rules), so **model what you add**
+— otherwise the new tree slips past the blast-radius gate.
 
 ### If you are doing the coding work (staying inside the scope)
 
@@ -310,6 +322,7 @@ boundry generate --arch <dir>                     # emit the dependency-cruiser 
 boundry verify  --arch <dir>                       # parity gate: reject un-annotated drift vs boundry.lock
 boundry approve --arch <dir> [--base <ref>]        # HUMAN ONLY: fold the diagram into boundry.lock AND seal any #touch scope
 boundry diff    --arch <dir> [--per-layer]         # write the 'proposed changes' review view (--per-layer: one view per layer)
+boundry scope   --arch <dir>                        # plan-agent OK: paint the declared #touch scope green + draw boundry.scope.likec4
 boundry review  --arch <dir> [--base <ref>]        # colour-back the change scope vs actual changes (green/grey/red)
 boundry seal    --arch <dir>                        # HUMAN/CI ONLY: strip boundry.changeset before merge
 ```
@@ -332,8 +345,8 @@ The lifecycle for an architecture change is: **propose** (`#proposed`, check sti
 red) → **approve** (a human strips the marker; the edge joins the allow-list) →
 **commit** (git).
 
-The lifecycle for a task's change scope is: **declare** (a plan-agent tags
-`#touch`) → **approve** (a human seals `boundry.changeset`) → **work** (the coding
-agent stays inside it; `check` gates every edit) → **review** (green/grey/red) →
-**seal** (a human/CI strips the changeset before merge, so only the lock reaches
-main).
+The lifecycle for a task's change scope is: **declare** (a plan-agent tags `#touch`
+and runs `boundry scope` to leave a reviewable artifact) → **approve** (a human
+seals `boundry.changeset`) → **work** (the coding agent stays inside it; `check`
+gates every edit) → **review** (green/grey/red) → **seal** (a human/CI strips the
+changeset before merge, so only the lock reaches main).

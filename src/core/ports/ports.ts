@@ -53,6 +53,13 @@ export interface VisualizerPort {
    * a hard reference error.
    */
   emitReviewView(states: ScopeStates): Promise<void>;
+  /**
+   * (Re)generate the declared-change-scope view into a derived `boundry.scope.likec4`
+   * — the reviewable artifact a plan-agent produces *before* `approve`, drawing the
+   * `#touch`-tagged elements green. Overwritten each run, removed when nothing is
+   * tagged. Returns the tagged element ids. Never an LLM edit.
+   */
+  emitScopeView(): Promise<string[]>;
 }
 
 /**

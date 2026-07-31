@@ -16,6 +16,17 @@ const DIFF_FILE = 'boundry.diff.likec4';
 /** The generated, derived file holding Boundry's change-scope review view. */
 const REVIEW_FILE = 'boundry.review.likec4';
 
+/** The generated, derived file holding the declared change-scope view (pre-approve). */
+const SCOPE_FILE = 'boundry.scope.likec4';
+
+/**
+ * Every view file Boundry generates itself. These are derived artifacts — never
+ * approved (splicing their tag-referencing rules would corrupt them), always
+ * regenerated, and cleared by `approve`. Excluded from every source-walking pass.
+ */
+const DERIVED_FILES = [DIFF_FILE, REVIEW_FILE, SCOPE_FILE];
+const isDerived = (filePath: string): boolean => DERIVED_FILES.some((f) => filePath.endsWith(f));
+
 /** The intrinsic colour each scope state paints in the review view. */
 const STATE_COLOR = { inScope: 'green', untouched: 'muted', outOfScope: 'red' } as const;
 
@@ -574,7 +585,7 @@ export class LikeC4Visualizer implements VisualizerPort {
     const likec4: any = await LikeC4.fromWorkspace(this.workspaceDir);
     for (const doc of likec4.LangiumDocuments.all) {
       const filePath: string = doc.uri.fsPath;
-      if (filePath.endsWith(DIFF_FILE)) continue;
+      if (isDerived(filePath)) continue;
       const text: string = doc.textDocument?.getText?.() ?? readFileSync(filePath, 'utf8');
       const ranges = collectApprovalRanges(doc.parseResult?.value, text);
       if (ranges.length === 0) continue;
@@ -589,7 +600,7 @@ export class LikeC4Visualizer implements VisualizerPort {
     // Enacting the last proposal makes the derived views stale — they frame
     // changes/scope that are now approved. Remove them so the post-approve
     // workspace validates and never renders an approved-away change.
-    for (const derived of [DIFF_FILE, REVIEW_FILE]) {
+    for (const derived of DERIVED_FILES) {
       const path = join(this.workspaceDir, derived);
       if (existsSync(path)) rmSync(path);
     }
@@ -610,7 +621,7 @@ export class LikeC4Visualizer implements VisualizerPort {
     const likec4: any = await LikeC4.fromWorkspace(this.workspaceDir);
     for (const doc of likec4.LangiumDocuments.all) {
       const filePath: string = doc.uri.fsPath;
-      if (!filePath.endsWith('.likec4')) continue;
+      if (!filePath.endsWith('.likec4') || isDerived(filePath)) continue;
       const text: string = doc.textDocument?.getText?.() ?? readFileSync(filePath, 'utf8');
 
       const inserts: { at: number; text: string }[] = [];
@@ -677,7 +688,7 @@ export class LikeC4Visualizer implements VisualizerPort {
 
     for (const doc of likec4.LangiumDocuments.all) {
       const filePath: string = doc.uri.fsPath;
-      if (!filePath.endsWith('.likec4') || filePath.endsWith(DIFF_FILE)) continue;
+      if (!filePath.endsWith('.likec4') || isDerived(filePath)) continue;
       const text: string = doc.textDocument?.getText?.() ?? readFileSync(filePath, 'utf8');
       const elementByFqn = new Map<string, any>();
       let modelBlock: any;
@@ -778,7 +789,7 @@ export class LikeC4Visualizer implements VisualizerPort {
     const likec4: any = await LikeC4.fromWorkspace(this.workspaceDir);
     for (const doc of likec4.LangiumDocuments.all) {
       const filePath: string = doc.uri.fsPath;
-      if (!filePath.endsWith('.likec4') || filePath.endsWith(DIFF_FILE)) continue;
+      if (!filePath.endsWith('.likec4') || isDerived(filePath)) continue;
       const text: string = doc.textDocument?.getText?.() ?? readFileSync(filePath, 'utf8');
 
       const inserts: { at: number; text: string }[] = [];
@@ -853,7 +864,7 @@ export class LikeC4Visualizer implements VisualizerPort {
 
     for (const doc of likec4.LangiumDocuments.all) {
       const filePath: string = doc.uri.fsPath;
-      if (!filePath.endsWith('.likec4') || filePath.endsWith(DIFF_FILE)) continue;
+      if (!filePath.endsWith('.likec4') || isDerived(filePath)) continue;
       const text: string = doc.textDocument?.getText?.() ?? readFileSync(filePath, 'utf8');
       walkContained(doc.parseResult?.value, (node) => {
         const marker = tagRefText(node, text);
@@ -941,6 +952,64 @@ export class LikeC4Visualizer implements VisualizerPort {
         '// modified, muted = authorized & untouched, red = modified OUTSIDE the scope.\n' +
         `views {\n${body}\n}\n`,
     );
+  }
+
+  /**
+   * Generate the declared-change-scope view into a derived `boundry.scope.likec4`,
+   * so the plan-agent leaves the human a reviewable artifact *before* `approve`
+   * seals anything. It draws only the `#touch`-tagged elements plus the ancestors
+   * they nest under, and colours them green with a tag-based `style` rule — the same
+   * shape as the diff view, but keyed on `#touch` rather than the proposal markers.
+   * A tag's specification colour only tints its chip, so without this (and the green
+   * `styleMarkers` paints on the elements themselves) the diagram looks untouched.
+   * Overwritten each run, removed when nothing is tagged, and cleared by `approve`.
+   * Returns the tagged element fqns, for the CLI to report. Never an LLM edit.
+   */
+  async emitScopeView(): Promise<string[]> {
+    const likec4: any = await LikeC4.fromWorkspace(this.workspaceDir);
+    const tagged: string[] = [];
+    for (const doc of likec4.LangiumDocuments.all) {
+      const filePath: string = doc.uri.fsPath;
+      if (!filePath.endsWith('.likec4') || isDerived(filePath)) continue;
+      const text: string = doc.textDocument?.getText?.() ?? readFileSync(filePath, 'utf8');
+      walkContained(doc.parseResult?.value, (node) => {
+        if (tagRefText(node, text) !== '#touch') return;
+        const statement = enclosingStatement(node);
+        if (statement?.$type === 'Element') {
+          const fqn = fqnOf(statement);
+          if (fqn) tagged.push(fqn);
+        }
+      });
+    }
+
+    const scopePath = join(this.workspaceDir, SCOPE_FILE);
+    if (tagged.length === 0) {
+      if (existsSync(scopePath)) rmSync(scopePath);
+      return [];
+    }
+
+    // Include each tagged element and its full ancestor chain, so the scope nests
+    // under its layer/system for context — deterministic: sorted, de-duplicated.
+    const includeFqns = new Set<string>();
+    for (const fqn of tagged) {
+      includeFqns.add(fqn);
+      for (const ancestor of ancestorFqns(fqn)) includeFqns.add(ancestor);
+    }
+    const body = [
+      '  view boundry_scope {',
+      "    title 'Boundry scope — declared change scope (#touch)'",
+      `    include ${[...includeFqns].sort().join(', ')}`,
+      '    style element.tag = #touch { color green }',
+      '  }',
+    ].join('\n');
+    writeFileSync(
+      scopePath,
+      '// Generated by `boundry scope` — the change scope a plan-agent declared (#touch),\n' +
+        '// for a human to review before `approve` seals it. Derived: regenerated each run,\n' +
+        '// do not hand-edit; `approve` clears it.\n' +
+        `views {\n${body}\n}\n`,
+    );
+    return [...tagged].sort();
   }
 
   /**

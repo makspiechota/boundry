@@ -7,7 +7,7 @@ import { LikeC4Visualizer } from '../adapters/visualizer/likec4.js';
 import { DepCruiserEnforcer } from '../adapters/enforcer/depcruiser.js';
 
 const USAGE =
-  'usage: boundry <generate|check|approve|verify|annotate|diff|review|seal> [--arch <dir>] [--cwd <dir>] [--out <file>] [--base <ref>] [--per-layer] [--strict-plan] [sources...]';
+  'usage: boundry <generate|check|approve|verify|annotate|diff|scope|review|seal> [--arch <dir>] [--cwd <dir>] [--out <file>] [--base <ref>] [--per-layer] [--strict-plan] [sources...]';
 
 /** Run a git command from the current cwd, or undefined if git/the repo is unavailable. */
 function tryGit(args: string): string | undefined {
@@ -84,7 +84,8 @@ function hasDiagram(archDir: string): boolean {
       (f) =>
         f.endsWith('.likec4') &&
         !f.endsWith('boundry.diff.likec4') &&
-        !f.endsWith('boundry.review.likec4'),
+        !f.endsWith('boundry.review.likec4') &&
+        !f.endsWith('boundry.scope.likec4'),
     );
 }
 
@@ -250,6 +251,10 @@ async function main(): Promise<void> {
     // envelope is cut from the ref the coding agent will start from — `--base`, or
     // the current HEAD. Nothing tagged → no changeset (the gate is opt-in).
     const base = optValue(rest, '--base') ?? tryGit('rev-parse HEAD') ?? 'HEAD';
+    const mapsNoFiles = await pipeline.unmappedTouch();
+    for (const id of mapsNoFiles) {
+      console.error(`Boundry: ⚠ #touch on '${id}', which maps no files — it authorizes nothing`);
+    }
     const changeset = await pipeline.sealChangeset(base);
 
     const nextLock = await pipeline.approve();
@@ -308,6 +313,29 @@ async function main(): Promise<void> {
       console.log(`  ${view.id}  (${where}${view.changes} change(s))`);
     }
     console.log('  Open the diagram in `likec4 serve` to review.');
+    return;
+  }
+
+  if (command === 'scope') {
+    // The plan-agent's reviewable artifact, BEFORE approve seals anything: paint the
+    // declared `#touch` scope green (on every surface) and draw boundry.scope.likec4.
+    // Changes no enforced state, so it is a command an agent is allowed to run.
+    if (!hasDiagram(archDir)) {
+      console.error(`Boundry: no diagram in ${relative(process.cwd(), archDir)} to read #touch from`);
+      process.exitCode = 2;
+      return;
+    }
+    const { declared, mapsNoFiles } = await pipeline.declareScope();
+    if (declared.length === 0) {
+      console.log('Boundry: ✓ no #touch tags — no change scope declared');
+      return;
+    }
+    console.log(`Boundry: ✎ declared change scope — ${declared.length} component(s):`);
+    for (const id of declared) console.log(`  ● ${id}${mapsNoFiles.includes(id) ? '  ⚠ maps no files — authorizes nothing' : ''}`);
+    console.log(
+      `  Painted them green and drew ${relative(process.cwd(), join(archDir, 'boundry.scope.likec4'))} — ` +
+        'review in `likec4 serve`, then a human runs `boundry approve` to seal it.',
+    );
     return;
   }
 

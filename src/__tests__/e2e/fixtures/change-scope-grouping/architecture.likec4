@@ -1,0 +1,22 @@
+specification {
+  element module { style { shape rectangle } }
+  element group { style { shape rectangle } }
+  tag touch { color #22c55e }
+}
+
+model {
+  group orders 'Orders' {
+    #touch
+    module cart 'Cart' {
+      #touch
+      metadata { folder 'src/orders/cart' }
+    }
+  }
+  module billing 'Billing' {
+    metadata { folder 'src/billing' }
+  }
+}
+
+views {
+  view index { include * }
+}
