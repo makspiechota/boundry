@@ -792,29 +792,44 @@ export class LikeC4Visualizer implements VisualizerPort {
       if (!filePath.endsWith('.likec4') || isDerived(filePath)) continue;
       const text: string = doc.textDocument?.getText?.() ?? readFileSync(filePath, 'utf8');
 
-      const inserts: { at: number; text: string }[] = [];
+      // Group every tag by the statement it sits on, so an element carrying more
+      // than one marker (e.g. #proposed AND #touch on a newly-drawn, in-scope
+      // module) is painted ONCE, after ALL its tags. LikeC4 requires every tag to
+      // precede any style property, so a style inserted between two tags — as it
+      // would be right after the first marker — is a parse error.
+      const byStatement = new Map<any, { markers: any[]; tags: any[] }>();
       walkContained(doc.parseResult?.value, (node) => {
-        const marker = tagRefText(node, text);
-        if (!marker || !(marker in MARKER_COLOR)) return;
-        const color = MARKER_COLOR[marker];
+        if (node.$type !== 'TagRef' || !node.$cstNode) return;
         const statement = enclosingStatement(node);
         if (!statement) return;
+        const entry = byStatement.get(statement) ?? { markers: [], tags: [] };
+        entry.tags.push(node);
+        const marker = tagRefText(node, text);
+        if (marker && marker in MARKER_COLOR) entry.markers.push(node);
+        byStatement.set(statement, entry);
+      });
+
+      const inserts: { at: number; text: string }[] = [];
+      for (const [statement, { markers, tags }] of byStatement) {
+        if (markers.length === 0) continue;
+        // One intrinsic colour per element: the first marker in document order
+        // wins (a proposal prepends itself, so #proposed outranks a later #touch).
+        const first = markers.reduce((a, b) => (a.$cstNode.offset <= b.$cstNode.offset ? a : b));
+        const color = MARKER_COLOR[tagRefText(first, text)!];
 
         const body = statementBody(statement);
-        if (body && canonicalStyleNode(body, color, text)) return; // already styled
-
         if (body?.$cstNode) {
-          // Style on the line right after the marker, at the marker's indent. It
-          // must go AFTER the marker: a body lists its tags before its style
-          // properties, so a style ahead of the `#proposed` tag is a parse error.
-          const markerEnd = node.$cstNode.end;
-          const lineStart = text.lastIndexOf('\n', markerEnd - 1) + 1;
+          // Idempotent: skip if ANY marker-colour style is already present, so a
+          // second marker (or a second pass) never adds a duplicate style block.
+          if (Object.values(MARKER_COLOR).some((c) => canonicalStyleNode(body, c, text))) continue;
+          // Anchor after the LAST tag on the statement — all tags stay grouped
+          // ahead of the style, whichever marker triggered the paint.
+          const lastTag = tags.reduce((a, b) => (a.$cstNode.end >= b.$cstNode.end ? a : b));
+          const tagEnd = lastTag.$cstNode.end;
+          const lineStart = text.lastIndexOf('\n', tagEnd - 1) + 1;
           const indent = (text.slice(lineStart).match(/^[ \t]*/) ?? [''])[0];
-          const nl = text.indexOf('\n', markerEnd);
-          inserts.push({
-            at: nl === -1 ? markerEnd : nl,
-            text: `\n${indent}${canonicalStyle(color)}`,
-          });
+          const nl = text.indexOf('\n', tagEnd);
+          inserts.push({ at: nl === -1 ? tagEnd : nl, text: `\n${indent}${canonicalStyle(color)}` });
         } else {
           // An inline-marked edge (`a -> b #proposed`) has no body — give it one,
           // indented one level past the relation's own line.
@@ -825,7 +840,7 @@ export class LikeC4Visualizer implements VisualizerPort {
             text: ` {\n${indent}  ${canonicalStyle(color)}\n${indent}}`,
           });
         }
-      });
+      }
       if (inserts.length === 0) continue;
 
       let next = text;

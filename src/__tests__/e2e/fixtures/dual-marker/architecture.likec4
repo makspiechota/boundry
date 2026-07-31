@@ -1,0 +1,20 @@
+specification {
+  element module { style { shape rectangle } }
+  tag proposed { color #f59e0b }
+  tag touch { color #22c55e }
+}
+
+model {
+  module core 'Core' {
+    metadata { folder 'src/core' }
+  }
+  module reporting 'Reporting' {
+    #proposed
+    #touch
+    metadata { folder 'src/reporting' }
+  }
+}
+
+views {
+  view index { include * }
+}

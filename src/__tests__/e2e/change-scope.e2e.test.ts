@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { resolve, join } from 'node:path';
 import { cpSync, existsSync, mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import { LikeC4 } from 'likec4';
 import { Pipeline } from '../../core/pipeline/pipeline.js';
 import { LikeC4Visualizer } from '../../adapters/visualizer/likec4.js';
 import { DepCruiserEnforcer } from '../../adapters/enforcer/depcruiser.js';
@@ -71,6 +72,33 @@ test('change scope · a #touch on a component that maps no files is surfaced', a
   const pipeline = new Pipeline(new LikeC4Visualizer(dir), new DepCruiserEnforcer());
   // `orders` is a metadata-less grouping box — tagged, but it authorizes nothing.
   assert.deepEqual(await pipeline.unmappedTouch(), ['orders']);
+});
+
+test('change scope · an element carrying both #proposed and #touch stays valid when painted', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'boundry-dual-'));
+  cpSync(resolve('src/__tests__/e2e/fixtures/dual-marker'), dir, { recursive: true });
+  const visualizer = new LikeC4Visualizer(dir);
+  await visualizer.styleMarkers();
+
+  const source = readFileSync(join(dir, 'architecture.likec4'), 'utf8');
+  // Exactly one style, and both tags precede it — LikeC4 forbids a tag after a style.
+  assert.equal((source.match(/style \{ color/g) ?? []).length, 1, 'exactly one intrinsic style');
+  const block = source.slice(source.indexOf('module reporting'));
+  assert.ok(
+    block.indexOf('#touch') < block.indexOf('style { color'),
+    'the #touch tag must come before the injected style',
+  );
+
+  // The whole workspace still parses (the bug produced a syntax error here).
+  const likec4: any = await LikeC4.fromWorkspace(dir);
+  const errors: string[] = (likec4.getErrors?.() ?? []).map((e: any) => String(e.message ?? e));
+  assert.deepEqual(errors, [], `expected clean parse, got: ${errors.join(' | ')}`);
+
+  // approve strips both tags and the style, leaving a bare module.
+  await visualizer.approve();
+  const approved = readFileSync(join(dir, 'architecture.likec4'), 'utf8');
+  assert.ok(!approved.includes('#proposed') && !approved.includes('#touch'));
+  assert.ok(!approved.includes('color amber'));
 });
 
 test('change scope · styleMarkers paints #touch green, approve strips it back out', async () => {
