@@ -197,12 +197,22 @@ async function main(): Promise<void> {
       if (inScope(report)) {
         console.log(`Boundry: ✓ every change is inside the approved scope (base ${base})`);
       } else {
-        const breached = new Set(report.states.outOfScope);
-        console.error(
-          `Boundry: ✗ ${report.states.outOfScope.length} component(s) modified outside the approved change scope`,
-        );
-        for (const touch of report.touches.filter((t) => breached.has(t.module))) {
-          console.error(`  ✗ ${touch.module}  (${touch.files.join(', ')})`);
+        if (report.states.outOfScope.length > 0) {
+          const breached = new Set(report.states.outOfScope);
+          console.error(
+            `Boundry: ✗ ${report.states.outOfScope.length} component(s) modified outside the approved change scope`,
+          );
+          for (const touch of report.touches.filter((t) => breached.has(t.module))) {
+            console.error(`  ✗ ${touch.module}  (${touch.files.join(', ')})`);
+          }
+        }
+        if (report.unclaimed.length > 0) {
+          console.error(
+            `Boundry: ✗ ${report.unclaimed.length} file(s) changed under the govern root that no module claims`,
+          );
+          for (const file of report.unclaimed) {
+            console.error(`  ✗ ${file}  (model it as a module and #touch it, or exempt it)`);
+          }
         }
         console.error('  Widen the scope (declare #touch and re-approve) or revert these changes.');
         process.exitCode = 1;
@@ -369,7 +379,14 @@ async function main(): Promise<void> {
       const files = report.touches.find((t) => t.module === mod)?.files ?? [];
       console.log(`  ● red    ${mod}  — modified OUTSIDE the scope  (${files.join(', ')})`);
     }
-    const inPlay = report.states.inScope.length + report.states.untouched.length + report.states.outOfScope.length;
+    for (const file of report.unclaimed) {
+      console.log(`  ● red    ${file}  — changed under the govern root, no module claims it`);
+    }
+    const inPlay =
+      report.states.inScope.length +
+      report.states.untouched.length +
+      report.states.outOfScope.length +
+      report.unclaimed.length;
     if (inPlay === 0) {
       console.log('  (no components in scope or touched)');
     } else {
@@ -377,7 +394,7 @@ async function main(): Promise<void> {
         `  Drew ${relative(process.cwd(), join(archDir, 'boundry.review.likec4'))} — open the diagram in \`likec4 serve\` to traverse it.`,
       );
     }
-    if (report.states.outOfScope.length > 0) process.exitCode = 1;
+    if (!inScope(report)) process.exitCode = 1;
     return;
   }
 

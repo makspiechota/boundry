@@ -8,7 +8,7 @@
  * task and deleted at merge.
  */
 
-import type { Module } from './boundary-model.js';
+import type { BoundaryModel, Module } from './boundary-model.js';
 
 /** A sealed change-scope envelope: the modules a task is authorized to touch. */
 export interface Changeset {
@@ -119,6 +119,23 @@ export interface ScopeStates {
   outOfScope: string[];
   /** Authorized but never touched — 100% approved, informational only (grey). */
   untouched: string[];
+}
+
+/**
+ * Changed files a govern root turns into scope violations: code beneath a declared
+ * `governRoot` that no module claims. Under a govern root the whole tree is meant to
+ * be modelled, so modifying territory no module maps is out of bounds — exactly as
+ * importing it is (this mirrors the import enforcer's unmapped-under-root rule). It
+ * closes the additive-work hole: a new folder left un-modelled can't slip the gate.
+ * Exempt importers are deliberately outside the architecture, so they are skipped.
+ * Without a govern root, none — unmapped changes stay ignored, the permissive default.
+ */
+export function unclaimedTouches(model: BoundaryModel, unmapped: string[]): string[] {
+  if (!model.governRoot) return [];
+  const rootPrefix = `${model.governRoot.replace(/\/+$/, '')}/`;
+  const isExempt = (file: string): boolean =>
+    model.exemptImporters.some((pattern) => new RegExp(pattern).test(file));
+  return unmapped.filter((file) => file.startsWith(rootPrefix) && !isExempt(file)).sort();
 }
 
 /** Compare the sealed touch set against the modules actually touched. */

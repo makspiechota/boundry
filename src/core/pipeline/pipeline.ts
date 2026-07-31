@@ -20,6 +20,7 @@ import {
   parseChangeset,
   scopeStates,
   serializeChangeset,
+  unclaimedTouches,
   type ModuleTouch,
   type ScopeStates,
 } from "../model/changeset.js";
@@ -65,11 +66,17 @@ export interface ScopeReport {
   states: ScopeStates;
   touches: ModuleTouch[];
   unmapped: string[];
+  /**
+   * Changed files a govern root makes violations — code beneath a declared
+   * `governRoot` that no module claims (empty without one). Modifying territory no
+   * module maps is out of bounds under a govern root, closing the additive-work hole.
+   */
+  unclaimed: string[];
 }
 
 /** True when the task touched nothing outside its sealed envelope. */
 export function inScope(report: ScopeReport): boolean {
-  return report.states.outOfScope.length === 0;
+  return report.states.outOfScope.length === 0 && report.unclaimed.length === 0;
 }
 
 /** True when the diagram is in parity with the lock — no un-annotated drift. */
@@ -164,11 +171,11 @@ export class Pipeline {
    * enforcement and rendering share this, so they cannot drift apart.
    */
   scopeReport(lock: string, changeset: string, changedFiles: string[]): ScopeReport {
-    const { modules } = parseModel(lock);
+    const model = parseModel(lock);
     const { touched } = parseChangeset(changeset);
-    const { touches, unmapped } = attributeTouches(modules, changedFiles);
+    const { touches, unmapped } = attributeTouches(model.modules, changedFiles);
     const states = scopeStates(touched, touches.map((t) => t.module));
-    return { states, touches, unmapped };
+    return { states, touches, unmapped, unclaimed: unclaimedTouches(model, unmapped) };
   }
 
   /**

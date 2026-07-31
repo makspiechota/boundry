@@ -381,6 +381,11 @@ changed. Like the touch set itself, the changeset is **per-task and ephemeral** 
 `seal` removes it before merge, a natural CI gate ("no changeset on `main`"), so
 the trunk only ever carries the permanent lock.
 
+Under a **`governRoot`**, the gate also catches *additive* work: a changed file that
+no module claims is a scope violation — the same rule that blocks unmapped imports —
+so a new folder tree can't slip past by being un-modelled. Model it (a new module +
+`#touch`, folded and sealed in one `approve`) or exempt it.
+
 Crucially, `approve` *seals a plan* — it runs before the work, so the parity role
 lives in `check`, which gates every edit against the sealed scope. A blocked agent
 must not widen its own `#touch` set (only a human's `approve` seals one); it
