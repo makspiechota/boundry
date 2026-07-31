@@ -77,10 +77,15 @@ function listDrift(d: VerifyResult): void {
   }
 }
 
-/** Whether the workspace has an authored diagram (any .likec4 but the derived diff). */
+/** Whether the workspace has an authored diagram (any .likec4 but the derived ones). */
 function hasDiagram(archDir: string): boolean {
   return existsSync(archDir) &&
-    readdirSync(archDir).some((f) => f.endsWith('.likec4') && !f.endsWith('boundry.diff.likec4'));
+    readdirSync(archDir).some(
+      (f) =>
+        f.endsWith('.likec4') &&
+        !f.endsWith('boundry.diff.likec4') &&
+        !f.endsWith('boundry.review.likec4'),
+    );
 }
 
 async function main(): Promise<void> {
@@ -327,7 +332,7 @@ async function main(): Promise<void> {
     }
     const changeset = readFileSync(changesetFile, 'utf8');
     const base = optValue(rest, '--base') ?? pipeline.changesetBase(changeset);
-    const report = pipeline.scopeReport(lock, changeset, changedFilesSince(base));
+    const report = await pipeline.reviewScope(lock, changeset, changedFilesSince(base));
 
     console.log(`Boundry: change scope vs. actual changes (base ${base}):`);
     for (const mod of report.states.inScope) console.log(`  ● green  ${mod}  — authorized and modified`);
@@ -336,8 +341,13 @@ async function main(): Promise<void> {
       const files = report.touches.find((t) => t.module === mod)?.files ?? [];
       console.log(`  ● red    ${mod}  — modified OUTSIDE the scope  (${files.join(', ')})`);
     }
-    if (report.states.inScope.length + report.states.untouched.length + report.states.outOfScope.length === 0) {
+    const inPlay = report.states.inScope.length + report.states.untouched.length + report.states.outOfScope.length;
+    if (inPlay === 0) {
       console.log('  (no components in scope or touched)');
+    } else {
+      console.log(
+        `  Drew ${relative(process.cwd(), join(archDir, 'boundry.review.likec4'))} — open the diagram in \`likec4 serve\` to traverse it.`,
+      );
     }
     if (report.states.outOfScope.length > 0) process.exitCode = 1;
     return;

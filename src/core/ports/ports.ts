@@ -1,4 +1,5 @@
 import type { AllowedEdge, BoundaryModel, Module } from '../model/boundary-model.js';
+import type { ScopeStates } from '../model/changeset.js';
 
 /** A driven port: turns some diagram source into the boundary model. */
 export interface VisualizerPort {
@@ -41,6 +42,17 @@ export interface VisualizerPort {
    * each run, and removed when nothing is proposed. Returns one entry per view.
    */
   emitDiffViews(perLayer?: boolean): Promise<DiffView[]>;
+  /**
+   * (Re)generate the review view for a task's change scope, into a derived
+   * `boundry.review.likec4`. Unlike the diff views, which colour by markers already
+   * in the source, this colours each module by its computed scope state — green for
+   * authorized-and-modified, muted for authorized-but-untouched, red for modified
+   * outside the envelope — via per-element `style` rules over `include *`. A derived
+   * artifact: overwritten each run, removed when nothing is in scope, and never an
+   * LLM edit. Only styles elements that exist, so a stale planned id is skipped, not
+   * a hard reference error.
+   */
+  emitReviewView(states: ScopeStates): Promise<void>;
 }
 
 /**
