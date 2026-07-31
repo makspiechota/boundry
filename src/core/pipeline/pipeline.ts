@@ -15,6 +15,14 @@ import {
   removedModules,
   serializeModel,
 } from "../model/boundary-model.js";
+import {
+  attributeTouches,
+  parseChangeset,
+  scopeStates,
+  serializeChangeset,
+  type ModuleTouch,
+  type ScopeStates,
+} from "../model/changeset.js";
 
 /** What the annotator turned into explicit proposals. */
 export interface AnnotateResult {
@@ -44,6 +52,24 @@ export interface VerifyResult {
   removedEdges: AllowedEdge[];
   /** Modules deleted without a `#proposal-delete` marker — drops enforcement. */
   removedModules: Module[];
+}
+
+/**
+ * How a task's actual changes sit against its sealed change-scope envelope — the
+ * shared result both the touch gate (`check`) and the review render read, so the
+ * verdict and the picture can never disagree. `states` classifies every module;
+ * `touches` groups the changed files by the module they hit (for reporting which
+ * files breached); `unmapped` are changed files no module claims.
+ */
+export interface ScopeReport {
+  states: ScopeStates;
+  touches: ModuleTouch[];
+  unmapped: string[];
+}
+
+/** True when the task touched nothing outside its sealed envelope. */
+export function inScope(report: ScopeReport): boolean {
+  return report.states.outOfScope.length === 0;
 }
 
 /** True when the diagram is in parity with the lock — no un-annotated drift. */
@@ -84,6 +110,40 @@ export class Pipeline {
    */
   async check(lock: string, sources: string[]): Promise<CheckResult> {
     return this.enforcer.check(parseModel(lock), sources);
+  }
+
+  /**
+   * Seal the diagram's declared change scope (`#touch` tags) into a changeset
+   * string, cut from `base` (the ref the coding agent starts from). Returns null
+   * when nothing is tagged — the touch guardrail is opt-in per task, so a diagram
+   * with no `#touch` produces no changeset and the gate stays inactive. Read only:
+   * `approve` is what strips the tags after this captures them.
+   */
+  async sealChangeset(base: string): Promise<string | null> {
+    const head = await this.visualizer.read();
+    return head.touched.length
+      ? serializeChangeset({ touched: head.touched, base })
+      : null;
+  }
+
+  /** The base ref a sealed changeset was cut from — so the CLI can diff against it. */
+  changesetBase(changeset: string): string {
+    return parseChangeset(changeset).base;
+  }
+
+  /**
+   * Compare a task's actual changes against its sealed envelope — the one
+   * computation behind both the touch gate and the review render. `changedFiles`
+   * (from git, supplied by the caller) are attributed to modules via the lock's
+   * selectors, then classified against the sealed touch set. Pure and git-free:
+   * enforcement and rendering share this, so they cannot drift apart.
+   */
+  scopeReport(lock: string, changeset: string, changedFiles: string[]): ScopeReport {
+    const { modules } = parseModel(lock);
+    const { touched } = parseChangeset(changeset);
+    const { touches, unmapped } = attributeTouches(modules, changedFiles);
+    const states = scopeStates(touched, touches.map((t) => t.module));
+    return { states, touches, unmapped };
   }
 
   /**

@@ -1,12 +1,40 @@
 #!/usr/bin/env node
-import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { execSync } from 'node:child_process';
+import { existsSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
-import { Pipeline, inParity, type VerifyResult } from '../core/pipeline/pipeline.js';
+import { Pipeline, inParity, inScope, type VerifyResult } from '../core/pipeline/pipeline.js';
 import { LikeC4Visualizer } from '../adapters/visualizer/likec4.js';
 import { DepCruiserEnforcer } from '../adapters/enforcer/depcruiser.js';
 
 const USAGE =
-  'usage: boundry <generate|check|approve|verify|annotate|diff> [--arch <dir>] [--cwd <dir>] [--out <file>] [--per-layer] [sources...]';
+  'usage: boundry <generate|check|approve|verify|annotate|diff|review|seal> [--arch <dir>] [--cwd <dir>] [--out <file>] [--base <ref>] [--per-layer] [--strict-plan] [sources...]';
+
+/** Run a git command from the current cwd, or undefined if git/the repo is unavailable. */
+function tryGit(args: string): string | undefined {
+  try {
+    return execSync(`git ${args}`, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+  } catch {
+    return undefined;
+  }
+}
+
+/** True when the cwd is inside a git work tree — the touch gate needs one to diff. */
+function inGitWorkTree(): boolean {
+  return tryGit('rev-parse --is-inside-work-tree') === 'true';
+}
+
+/**
+ * Every file changed since `base`: tracked edits/renames plus new untracked files
+ * (an agent adds files as readily as it edits them). Repo-root-relative paths, so
+ * they line up with the modules' folder mappings. Composition-root I/O — the
+ * pipeline stays git-free and takes this list as input.
+ */
+function changedFilesSince(base: string): string[] {
+  const tracked = tryGit(`diff --name-only ${base} --`) ?? '';
+  const untracked = tryGit('ls-files --others --exclude-standard') ?? '';
+  const all = [...tracked.split('\n'), ...untracked.split('\n')].map((s) => s.trim()).filter(Boolean);
+  return [...new Set(all)];
+}
 
 function optValue(args: string[], flag: string): string | undefined {
   const i = args.indexOf(flag);
@@ -76,6 +104,10 @@ async function main(): Promise<void> {
   const readLock = (): string | undefined =>
     existsSync(lockFile) ? readFileSync(lockFile, 'utf8') : undefined;
 
+  // The change-scope envelope for the current task lives beside the lock. Unlike
+  // the lock it is ephemeral: `approve` seals it, `seal` deletes it pre-merge.
+  const changesetFile = join(archDir, 'boundry.changeset');
+
   const pipeline = new Pipeline(new LikeC4Visualizer(archDir), new DepCruiserEnforcer());
 
   // Enforcement runs against the accepted lock — the engine-independent contract —
@@ -128,13 +160,48 @@ async function main(): Promise<void> {
     }
     if (result.ok) {
       console.log('Boundry: ✓ no boundary violations');
-      return;
+    } else {
+      console.error(`Boundry: ✗ ${result.violations.length} boundary violation(s)`);
+      for (const v of result.violations) {
+        console.error(`  ${v.from} → ${v.to}  [${v.rule}]`);
+      }
+      process.exitCode = 1;
     }
-    console.error(`Boundry: ✗ ${result.violations.length} boundary violation(s)`);
-    for (const v of result.violations) {
-      console.error(`  ${v.from} → ${v.to}  [${v.rule}]`);
+
+    // The change-scope gate, additive to the import check: a sealed changeset
+    // means this task's blast radius was pre-authorized, so any component modified
+    // outside it is a violation. Opt-in — no changeset, no gate.
+    if (existsSync(changesetFile)) {
+      if (!inGitWorkTree()) {
+        console.error(
+          'Boundry: ✗ a boundry.changeset is present but this is not a git repository — cannot enforce change scope',
+        );
+        process.exitCode = 1;
+        return;
+      }
+      const changeset = readFileSync(changesetFile, 'utf8');
+      const base = optValue(rest, '--base') ?? pipeline.changesetBase(changeset);
+      const report = pipeline.scopeReport(lock, changeset, changedFilesSince(base));
+
+      if (rest.includes('--strict-plan')) {
+        for (const mod of report.states.untouched) {
+          console.error(`Boundry: ⚠ planned but never touched: ${mod}`);
+        }
+      }
+      if (inScope(report)) {
+        console.log(`Boundry: ✓ every change is inside the approved scope (base ${base})`);
+      } else {
+        const breached = new Set(report.states.outOfScope);
+        console.error(
+          `Boundry: ✗ ${report.states.outOfScope.length} component(s) modified outside the approved change scope`,
+        );
+        for (const touch of report.touches.filter((t) => breached.has(t.module))) {
+          console.error(`  ✗ ${touch.module}  (${touch.files.join(', ')})`);
+        }
+        console.error('  Widen the scope (declare #touch and re-approve) or revert these changes.');
+        process.exitCode = 1;
+      }
     }
-    process.exitCode = 1;
     return;
   }
 
@@ -173,9 +240,22 @@ async function main(): Promise<void> {
     } else {
       console.error('Boundry: ⚠ no boundry.lock yet — approving to record the initial accepted state');
     }
+
+    // Seal the declared change scope BEFORE approve strips the `#touch` tags. The
+    // envelope is cut from the ref the coding agent will start from — `--base`, or
+    // the current HEAD. Nothing tagged → no changeset (the gate is opt-in).
+    const base = optValue(rest, '--base') ?? tryGit('rev-parse HEAD') ?? 'HEAD';
+    const changeset = await pipeline.sealChangeset(base);
+
     const nextLock = await pipeline.approve();
     writeFileSync(lockFile, nextLock);
     console.log('Boundry: ✓ approved — enacted the diagram and wrote', relative(process.cwd(), lockFile));
+    if (changeset) {
+      writeFileSync(changesetFile, changeset);
+      console.log(
+        `Boundry: ✓ sealed the change scope (from ${base}) → ${relative(process.cwd(), changesetFile)}`,
+      );
+    }
     return;
   }
 
@@ -223,6 +303,56 @@ async function main(): Promise<void> {
       console.log(`  ${view.id}  (${where}${view.changes} change(s))`);
     }
     console.log('  Open the diagram in `likec4 serve` to review.');
+    return;
+  }
+
+  if (command === 'review') {
+    // Colour-back the sealed envelope against what actually changed, for the
+    // developer at end-of-work and (in CI) for a reviewer. Read-only: it never
+    // mutates the diagram, and shares `scopeReport` with the gate so the picture
+    // and the verdict always agree.
+    const lock = requireLock();
+    if (!lock) return;
+    if (!existsSync(changesetFile)) {
+      console.error(
+        `Boundry: no ${relative(process.cwd(), changesetFile)} — nothing to review; run 'boundry approve' with #touch tags to seal a scope`,
+      );
+      process.exitCode = 2;
+      return;
+    }
+    if (!inGitWorkTree()) {
+      console.error('Boundry: ✗ review needs a git repository to compare against the sealed base');
+      process.exitCode = 1;
+      return;
+    }
+    const changeset = readFileSync(changesetFile, 'utf8');
+    const base = optValue(rest, '--base') ?? pipeline.changesetBase(changeset);
+    const report = pipeline.scopeReport(lock, changeset, changedFilesSince(base));
+
+    console.log(`Boundry: change scope vs. actual changes (base ${base}):`);
+    for (const mod of report.states.inScope) console.log(`  ● green  ${mod}  — authorized and modified`);
+    for (const mod of report.states.untouched) console.log(`  ○ grey   ${mod}  — authorized, untouched`);
+    for (const mod of report.states.outOfScope) {
+      const files = report.touches.find((t) => t.module === mod)?.files ?? [];
+      console.log(`  ● red    ${mod}  — modified OUTSIDE the scope  (${files.join(', ')})`);
+    }
+    if (report.states.inScope.length + report.states.untouched.length + report.states.outOfScope.length === 0) {
+      console.log('  (no components in scope or touched)');
+    }
+    if (report.states.outOfScope.length > 0) process.exitCode = 1;
+    return;
+  }
+
+  if (command === 'seal') {
+    // Strip the ephemeral changeset pre-merge, so only the permanent lock reaches
+    // main. Idempotent — sealing when there is none is a no-op success. A CI check
+    // 'no changeset on main' makes this a required step.
+    if (existsSync(changesetFile)) {
+      rmSync(changesetFile);
+      console.log('Boundry: ✓ sealed — removed', relative(process.cwd(), changesetFile));
+    } else {
+      console.log('Boundry: ✓ nothing to seal — no change scope is open');
+    }
     return;
   }
 

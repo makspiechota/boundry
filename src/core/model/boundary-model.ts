@@ -62,6 +62,14 @@ export interface BoundaryModel {
    * ignored, which keeps a communication diagram usable as an enforcement one.
    */
   governRoot?: string;
+  /**
+   * Ids of modules tagged `#touch` — a plan-agent's declared change scope for the
+   * current task (see {@link ./changeset}). Transient and task-scoped: the
+   * visualizer reads it, `approve` seals it into `boundry.changeset` and strips
+   * the tags, and it is deliberately NOT part of the serialized lock (the lock is
+   * the standing architecture, not one task's blast radius).
+   */
+  touched: string[];
 }
 
 /**
@@ -173,5 +181,7 @@ export function parseModel(text: string): BoundaryModel {
     wildcards: raw.wildcards ?? [],
     exemptImporters: raw.exemptImporters ?? [],
     governRoot: raw.governRoot,
+    // The lock never records a task's touch set — a parsed lock has none.
+    touched: [],
   };
 }
