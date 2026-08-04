@@ -4,6 +4,60 @@ All notable changes to Boundry are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versioning follows [semver](https://semver.org/).
 
+## [0.8.0] — 2026-08-04
+
+A second axis of enforcement off the same diagram: not just which modules may
+**import** which, but which components a single task may **modify** — its blast
+radius, pre-authorized before an agent writes any code ([#12]).
+
+### Added
+
+- **The change-scope guardrail (`#touch`).** A plan-agent tags the components a
+  task may modify with `#touch`; a human `approve`s it into an ephemeral
+  `boundry.changeset` (the sanctioned set + the git base it was cut from); the
+  coding agent is then gated deterministically — `check` maps every changed file
+  to its module and fails on anything modified outside the sealed scope. Boundry
+  can't infer intent, so it is declared and sealed, then enforced. The lifecycle is
+  **declare → scope → approve → work → check → review → seal**.
+- **`boundry scope`** — the plan-agent's reviewable artifact *before* `approve`
+  seals anything: paints the tagged components green and draws a derived
+  `boundry.scope.likec4`. The one change-scope command an agent may run; it changes
+  no enforced state. Warns on a `#touch` that maps no files ([#13]).
+- **`boundry review`** — colour-backs a task's sealed scope against what actually
+  changed: green (authorized & modified), grey (authorized, untouched), red
+  (outside the scope), and draws a navigable `boundry.review.likec4`.
+- **`boundry seal`** — strips the ephemeral `boundry.changeset` before merge, so
+  only the permanent lock reaches the trunk. Pairs with a CI "no changeset on main"
+  check.
+- **The agent skill now ships in the package.** `.claude/skills/define-architecture-boundaries`
+  is included in the npm tarball, so consumers get the full `#touch` / propose
+  protocol for agents, not just the README narrative.
+- **Govern-root closes the additive-work hole** ([#14]). Under a declared
+  `governRoot`, a changed file that no module claims is a scope violation — the same
+  rule that already blocks unmapped *imports* — so a new folder tree can't slip the
+  gate by being un-modelled. Exempt importers are spared; without a govern root,
+  unmapped changes stay ignored.
+
+### Changed
+
+- **`approve` now also seals the `#touch` scope** (into `boundry.changeset`) and
+  strips the tags, alongside enacting the diagram into the lock. **`check` now also
+  runs the change-scope gate** when a changeset is present, additive to the import
+  check. Both are inert when no `#touch` scope has been declared — the guardrail is
+  opt-in per task.
+
+### Fixed
+
+- **`styleMarkers` no longer breaks a diagram whose element carries two markers.**
+  An additive task can draw a module that is both in the change scope (`#touch`) and
+  new architecture (`annotate` marks it `#proposed`); the intrinsic style was
+  injected between the two tags, which LikeC4 rejects (a tag may not follow a
+  style). It is now painted once, after every tag.
+
+[#12]: https://github.com/makspiechota/boundry/pull/12
+[#13]: https://github.com/makspiechota/boundry/issues/13
+[#14]: https://github.com/makspiechota/boundry/issues/14
+
 ## [0.7.0] — 2026-07-24
 
 The enforced contract moves from the diagram to the **lock**. The diagram becomes
