@@ -4,6 +4,17 @@ All notable changes to Boundry are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versioning follows [semver](https://semver.org/).
 
+## [0.8.1] — 2026-08-04
+
+### Fixed
+
+- **The published CLI was not executable.** `tsc` emits `dist/cli/index.js` with
+  mode `0644`, and nothing set the executable bit before packing — so the `bin`
+  shipped without it (the shebang was already present). `npm install` chmods bin
+  targets `+x`, but **pnpm/yarn and running the file directly do not**, so those
+  consumers hit `permission denied`. `build` now sets the bin `0755`, and the mode
+  is preserved in the tarball.
+
 ## [0.8.0] — 2026-08-04
 
 A second axis of enforcement off the same diagram: not just which modules may

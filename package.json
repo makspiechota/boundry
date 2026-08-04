@@ -1,6 +1,6 @@
 {
   "name": "boundry",
-  "version": "0.8.0",
+  "version": "0.8.1",
   "description": "Compile a C4 architecture diagram into a deterministic dependency linter. Deterministic architectural guardrails for AI agents and humans.",
   "type": "module",
   "license": "MIT",
@@ -51,7 +51,7 @@
     "generate": "tsx src/cli/index.ts generate --arch arch --out .dependency-cruiser.cjs",
     "check": "tsx src/cli/index.ts check --arch arch src",
     "clean": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\"",
-    "build": "npm run clean && tsc -p tsconfig.json",
+    "build": "npm run clean && tsc -p tsconfig.json && node -e \"require('node:fs').chmodSync('dist/cli/index.js', 0o755)\"",
     "test": "node --import tsx --test \"src/__tests__/e2e/**/*.e2e.test.ts\"",
     "prepublishOnly": "npm run build"
   },
